@@ -1,0 +1,418 @@
+--[[
+    Xius Gear Set — Core
+    Namespace, defaults, per-character DB, slash commands, boot.
+    Forever 16001 / Retail API.
+]]
+
+local addonName, ns = ...
+
+local pairs = pairs
+local type = type
+local tostring = tostring
+local tonumber = tonumber
+local pcall = pcall
+local lower = string.lower
+local format = string.format
+local gsub = string.gsub
+local CreateFrame = CreateFrame
+
+ns.State = ns.State or {}
+ns.UI = ns.UI or {}
+ns.Const = ns.Const or {}
+ns.Fn = ns.Fn or {}
+ns.Engine = ns.Engine or {}
+ns.Options = ns.Options or {}
+ns.Events = ns.Events or {}
+ns.QuickBar = ns.QuickBar or {}
+ns.SlotFlyout = ns.SlotFlyout or {}
+
+local State = ns.State
+local Const = ns.Const
+local Fn = ns.Fn
+
+Const.ADDON = addonName
+Const.TITLE = "Xius Gear Set"
+Const.VERSION = "1.0.0"
+Const.DB_VERSION = 1
+Const.WHITE = "Interface\\Buttons\\WHITE8X8"
+Const.GOLD = { 1, 209 / 255, 0 }
+Const.MUTED = { 0.55, 0.56, 0.60 }
+Const.CHARCOAL = { 0.07, 0.06, 0.06 }
+Const.BORDER = { 0.55, 0.42, 0.12 }
+Const.QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+-- Inventory slot map (Retail / Forever equipment manager indices).
+Const.SLOTS = {
+    { id = 1,  name = "HeadSlot",         label = "Head",        inv = "INVTYPE_HEAD" },
+    { id = 2,  name = "NeckSlot",         label = "Neck",        inv = "INVTYPE_NECK" },
+    { id = 3,  name = "ShoulderSlot",     label = "Shoulder",    inv = "INVTYPE_SHOULDER" },
+    { id = 4,  name = "ShirtSlot",        label = "Shirt",       inv = "INVTYPE_BODY" },
+    { id = 5,  name = "ChestSlot",        label = "Chest",       inv = "INVTYPE_CHEST" },
+    { id = 6,  name = "WaistSlot",        label = "Waist",       inv = "INVTYPE_WAIST" },
+    { id = 7,  name = "LegsSlot",         label = "Legs",        inv = "INVTYPE_LEGS" },
+    { id = 8,  name = "FeetSlot",         label = "Feet",        inv = "INVTYPE_FEET" },
+    { id = 9,  name = "WristSlot",        label = "Wrist",       inv = "INVTYPE_WRIST" },
+    { id = 10, name = "HandsSlot",        label = "Hands",       inv = "INVTYPE_HAND" },
+    { id = 11, name = "Finger0Slot",      label = "Finger 1",    inv = "INVTYPE_FINGER" },
+    { id = 12, name = "Finger1Slot",      label = "Finger 2",    inv = "INVTYPE_FINGER" },
+    { id = 13, name = "Trinket0Slot",     label = "Trinket 1",   inv = "INVTYPE_TRINKET" },
+    { id = 14, name = "Trinket1Slot",     label = "Trinket 2",   inv = "INVTYPE_TRINKET" },
+    { id = 15, name = "BackSlot",         label = "Back",        inv = "INVTYPE_CLOAK" },
+    { id = 16, name = "MainHandSlot",     label = "Main Hand",   inv = "INVTYPE_WEAPONMAINHAND", combat = true },
+    { id = 17, name = "SecondaryHandSlot",label = "Off Hand",    inv = "INVTYPE_WEAPONOFFHAND", combat = true },
+    { id = 18, name = "RangedSlot",       label = "Ranged",      inv = "INVTYPE_RANGED", combat = true },
+    { id = 19, name = "TabardSlot",       label = "Tabard",      inv = "INVTYPE_TABARD" },
+}
+
+Const.SLOT_BY_ID = {}
+Const.COMBAT_SLOTS = {}
+for i = 1, #Const.SLOTS do
+    local s = Const.SLOTS[i]
+    Const.SLOT_BY_ID[s.id] = s
+    if s.combat then
+        Const.COMBAT_SLOTS[s.id] = true
+    end
+end
+
+Const.INV_TO_SLOTS = {
+    INVTYPE_HEAD = { 1 },
+    INVTYPE_NECK = { 2 },
+    INVTYPE_SHOULDER = { 3 },
+    INVTYPE_BODY = { 4 },
+    INVTYPE_CHEST = { 5 },
+    INVTYPE_ROBE = { 5 },
+    INVTYPE_WAIST = { 6 },
+    INVTYPE_LEGS = { 7 },
+    INVTYPE_FEET = { 8 },
+    INVTYPE_WRIST = { 9 },
+    INVTYPE_HAND = { 10 },
+    INVTYPE_FINGER = { 11, 12 },
+    INVTYPE_TRINKET = { 13, 14 },
+    INVTYPE_CLOAK = { 15 },
+    INVTYPE_WEAPON = { 16, 17 },
+    INVTYPE_WEAPONMAINHAND = { 16 },
+    INVTYPE_2HWEAPON = { 16 },
+    INVTYPE_WEAPONOFFHAND = { 17 },
+    INVTYPE_SHIELD = { 17 },
+    INVTYPE_HOLDABLE = { 17 },
+    INVTYPE_RANGED = { 18 },
+    INVTYPE_THROWN = { 18 },
+    INVTYPE_RANGEDRIGHT = { 18 },
+    INVTYPE_RELIC = { 18 },
+    INVTYPE_TABARD = { 19 },
+}
+
+Const.SET_ICONS = {
+    "Interface\\Icons\\INV_Chest_Plate_20",
+    "Interface\\Icons\\INV_Misc_Gear_01",
+    "Interface\\Icons\\Ability_Warrior_DefensiveStance",
+    "Interface\\Icons\\Ability_Warrior_OffensiveStance",
+    "Interface\\Icons\\Ability_Racial_Avatar",
+    "Interface\\Icons\\Ability_DualWield",
+    "Interface\\Icons\\Spell_Nature_Swiftness",
+    "Interface\\Icons\\Ability_Mount_RidingHorse",
+    "Interface\\Icons\\Ability_Hunter_Pet_Bear",
+    "Interface\\Icons\\Ability_Druid_CatForm",
+    "Interface\\Icons\\Spell_Nature_Regeneration",
+    "Interface\\Icons\\INV_Misc_Bag_10",
+    "Interface\\Icons\\Spell_Holy_SealOfMight",
+    "Interface\\Icons\\Ability_ThunderBolt",
+    "Interface\\Icons\\INV_Jewelry_TrinketPVP_01",
+    "Interface\\Icons\\INV_Jewelry_TrinketPVP_02",
+    "Interface\\Icons\\Spell_Shadow_ShadowWordPain",
+    "Interface\\Icons\\Spell_Fire_Fireball02",
+    "Interface\\Icons\\Spell_Frost_FrostBolt02",
+    "Interface\\Icons\\Spell_Nature_StarFall",
+    "Interface\\Icons\\INV_Sword_27",
+    "Interface\\Icons\\INV_Shield_06",
+    "Interface\\Icons\\INV_Weapon_Bow_07",
+    "Interface\\Icons\\INV_Misc_QuestionMark",
+}
+
+Const.DEFAULTS = {
+    dbVersion = 1,
+    enabled = true,
+    showSetStrip = true,
+    flyoutEnabled = true,
+    flyoutOnAlt = false, -- plain hover opens flyout; Alt required only when enabled
+    flyoutOrient = "HORIZONTAL",
+    allowUnequip = true,
+    showItemTooltips = true,
+    quickBarEnabled = true,
+    barLocked = false,
+    quickBarScale = 1,
+    quickBarAlpha = 1,
+    quickBarSets = {},
+    quickBarShowTrinkets = true,
+    eventsEnabled = true,
+    eventRules = {},
+    trinketQueueEnabled = true,
+    trinketQueue = { [13] = {}, [14] = {} },
+    trinketQueueEnabledSlots = { [13] = true, [14] = true },
+    setMeta = {},
+    stripPoint = nil,
+    quickBarPoint = nil,
+}
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+
+function Fn.IsSecret(value)
+    if value == nil then
+        return false
+    end
+    if type(issecretvalue) == "function" then
+        local ok, secret = pcall(issecretvalue, value)
+        if not ok or secret == true then
+            return true
+        end
+    end
+    if type(canaccessvalue) == "function" then
+        local ok, access = pcall(canaccessvalue, value)
+        if not ok or access == false then
+            return true
+        end
+    end
+    return false
+end
+
+function Fn.CopyTable(src, dst)
+    if type(dst) ~= "table" then
+        dst = {}
+    end
+    for k, v in pairs(src) do
+        if type(v) == "table" then
+            dst[k] = Fn.CopyTable(v, type(dst[k]) == "table" and dst[k] or {})
+        elseif dst[k] == nil then
+            dst[k] = v
+        end
+    end
+    return dst
+end
+
+function Fn.DeepCopy(src)
+    if type(src) ~= "table" then
+        return src
+    end
+    local out = {}
+    for k, v in pairs(src) do
+        out[k] = Fn.DeepCopy(v)
+    end
+    return out
+end
+
+function Fn.Print(msg)
+    if DEFAULT_CHAT_FRAME then
+        DEFAULT_CHAT_FRAME:AddMessage("|cff00ccffXius|r |cffffd100Gear Set|r " .. tostring(msg))
+    end
+end
+
+function Fn.InCombat()
+    if type(InCombatLockdown) ~= "function" then
+        return false
+    end
+    local ok, locked = pcall(InCombatLockdown)
+    return ok and locked and true or false
+end
+
+function Fn.CharKey()
+    local name, realm
+    if UnitFullName then
+        local ok, n, r = pcall(UnitFullName, "player")
+        if ok then
+            name, realm = n, r
+        end
+    end
+    if not name and UnitName then
+        local ok, n = pcall(UnitName, "player")
+        if ok then
+            name = n
+        end
+    end
+    if not realm and GetRealmName then
+        local ok, r = pcall(GetRealmName)
+        if ok then
+            realm = r
+        end
+    end
+    name = name or "Unknown"
+    realm = realm or "Realm"
+    realm = gsub(realm, "%s+", "")
+    return format("%s-%s", name, realm)
+end
+
+function Fn.GetDB()
+    return State.db
+end
+
+function Fn.GetMeta(setName)
+    local db = State.db
+    if not db then
+        return nil
+    end
+    db.setMeta = db.setMeta or {}
+    if not db.setMeta[setName] then
+        db.setMeta[setName] = {
+            icon = nil,
+            ignored = {},
+            events = {},
+            note = "",
+        }
+    end
+    return db.setMeta[setName]
+end
+
+function Fn.ApplyLive()
+    if ns.QuickBar and ns.QuickBar.Refresh then
+        ns.QuickBar.Refresh()
+    end
+    if ns.SlotFlyout and ns.SlotFlyout.Refresh then
+        ns.SlotFlyout.Refresh()
+    elseif ns.SlotFlyout and ns.SlotFlyout.RefreshStrip then
+        ns.SlotFlyout.RefreshStrip()
+    end
+    if ns.Events and ns.Events.Refresh then
+        ns.Events.Refresh()
+    end
+end
+
+function Fn.ResetAll()
+    local db = State.db
+    if not db then
+        return
+    end
+    local keepPoint = db.quickBarPoint
+    local keepStrip = db.stripPoint
+    for k in pairs(db) do
+        db[k] = nil
+    end
+    Fn.CopyTable(Const.DEFAULTS, db)
+    db.quickBarPoint = keepPoint
+    db.stripPoint = keepStrip
+    db.dbVersion = Const.DB_VERSION
+    Fn.ApplyLive()
+    Fn.Print("Settings reset.")
+end
+
+local function InitDB()
+    if type(XiusGearSetDB) ~= "table" then
+        XiusGearSetDB = {}
+    end
+    local root = XiusGearSetDB
+    root.chars = root.chars or {}
+    local key = Fn.CharKey()
+    State.charKey = key
+    if type(root.chars[key]) ~= "table" then
+        root.chars[key] = {}
+    end
+    local db = root.chars[key]
+    Fn.CopyTable(Const.DEFAULTS, db)
+    -- Migrate legacy quickBarLocked → barLocked (default unlocked).
+    if db.barLocked == nil and db.quickBarLocked ~= nil then
+        db.barLocked = db.quickBarLocked and true or false
+    end
+    db.quickBarLocked = nil
+    if db.barLocked == nil then
+        db.barLocked = false
+    end
+    db.dbVersion = Const.DB_VERSION
+    db.eventRules = db.eventRules or {}
+    db.setMeta = db.setMeta or {}
+    db.quickBarSets = db.quickBarSets or {}
+    db.trinketQueue = db.trinketQueue or { [13] = {}, [14] = {} }
+    db.trinketQueueEnabledSlots = db.trinketQueueEnabledSlots or { [13] = true, [14] = true }
+    -- Corner tabs removed; plain hover opens flyouts (Alt optional).
+    if not db._flyoutHoverV2 then
+        db.flyoutOnAlt = false
+        db.flyoutOnTab = nil
+        db._flyoutHoverV2 = true
+    end
+    db.flyoutOnTab = nil
+    State.db = db
+    ns.db = db
+    return db
+end
+
+function Fn.OpenOptions(subTab)
+    if ns.Options and ns.Options.Open then
+        ns.Options.Open(subTab)
+        return
+    end
+    Fn.Print("Options are still loading. Try /xgs again in a moment.")
+end
+
+local function Trim(s)
+    return (gsub(s or "", "^%s*(.-)%s*$", "%1"))
+end
+
+local function RegisterSlash()
+    SLASH_XIUSGEARSET1 = "/xgs"
+    SLASH_XIUSGEARSET2 = "/xiusgearset"
+    SlashCmdList.XIUSGEARSET = function(msg)
+        msg = Trim(msg or "")
+        local cmd, rest = msg:match("^(%S+)%s*(.-)$")
+        cmd = lower(cmd or "")
+        if cmd == "equip" and rest and rest ~= "" then
+            if ns.Engine and ns.Engine.EquipSet then
+                ns.Engine.EquipSet(rest)
+            end
+            return
+        end
+        if cmd == "reset" then
+            Fn.ResetAll()
+            return
+        end
+        if cmd == "lock" then
+            if ns.QuickBar and ns.QuickBar.SetLocked then
+                ns.QuickBar.SetLocked(true)
+            end
+            return
+        end
+        if cmd == "unlock" then
+            if ns.QuickBar and ns.QuickBar.SetLocked then
+                ns.QuickBar.SetLocked(false)
+            end
+            return
+        end
+        Fn.OpenOptions()
+    end
+end
+
+local boot = CreateFrame("Frame")
+boot:RegisterEvent("ADDON_LOADED")
+boot:RegisterEvent("PLAYER_LOGIN")
+boot:SetScript("OnEvent", function(self, event, arg1)
+    if event == "ADDON_LOADED" and arg1 == addonName then
+        InitDB()
+        RegisterSlash()
+        State.loaded = true
+        if ns.Engine and ns.Engine.OnLoaded then
+            ns.Engine.OnLoaded()
+        end
+        if ns.Options and ns.Options.OnLoaded then
+            ns.Options.OnLoaded()
+        end
+        self:UnregisterEvent("ADDON_LOADED")
+    elseif event == "PLAYER_LOGIN" then
+        if ns.Engine and ns.Engine.OnLogin then
+            ns.Engine.OnLogin()
+        end
+        if ns.SlotFlyout and ns.SlotFlyout.OnLogin then
+            ns.SlotFlyout.OnLogin()
+        end
+        if ns.QuickBar and ns.QuickBar.OnLogin then
+            ns.QuickBar.OnLogin()
+        end
+        if ns.Events and ns.Events.OnLogin then
+            ns.Events.OnLogin()
+        end
+        if ns.Options and ns.Options.Setup then
+            ns.Options.Setup()
+        end
+        self:UnregisterEvent("PLAYER_LOGIN")
+    end
+end)
+
+ns.InitDB = InitDB
+ns.DEFAULTS = Const.DEFAULTS
