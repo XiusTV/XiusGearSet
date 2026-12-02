@@ -88,6 +88,20 @@ local function ShowBarTooltip(owner)
     GameTooltip:Show()
 end
 
+function QB.ShowLockTooltip(owner)
+    if not GameTooltip then
+        return
+    end
+    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+    if QuickBar.IsLocked() then
+        GameTooltip:SetText("Quick Bar: Locked", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    else
+        GameTooltip:SetText("Quick Bar: Unlocked (Drag header to move)", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    end
+    GameTooltip:AddLine("Click to toggle lock", 0.7, 0.7, 0.72)
+    GameTooltip:Show()
+end
+
 local function UpdateLockVisual()
     local bar = QB.bar
     if not bar then
@@ -105,9 +119,9 @@ local function UpdateLockVisual()
         end
         btn:Show()
         if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == btn then
-            ShowBarTooltip(btn)
+            QB.ShowLockTooltip(btn)
         elseif GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(btn) then
-            ShowBarTooltip(btn)
+            QB.ShowLockTooltip(btn)
         end
     end
     -- Softer gold border while unlocked so drag affordance is clear.
@@ -391,7 +405,7 @@ local function EnsureBar()
         QuickBar.ToggleLock()
     end)
     lockBtn:SetScript("OnEnter", function(self)
-        ShowBarTooltip(self)
+        QB.ShowLockTooltip(self)
     end)
     lockBtn:SetScript("OnLeave", function()
         if GameTooltip then
@@ -485,6 +499,19 @@ local function HideSelectorTooltip()
     if GameTooltip then
         GameTooltip:Hide()
     end
+end
+
+-- Opposite side of the flyout so the tooltip never covers set rows.
+function QB.ShowSelectorTooltip(sel)
+    if not GameTooltip or not sel then
+        return
+    end
+    GameTooltip:SetOwner(sel, QB.flyoutOpensUp ~= false and "ANCHOR_BOTTOM" or "ANCHOR_TOP")
+    local name = GetSelectorSetName()
+    GameTooltip:SetText("Active Gear Set: " .. (name or "<No Set>"), Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    GameTooltip:AddLine("Left-Click / Hover: Choose a gear set", 0.7, 0.7, 0.72)
+    GameTooltip:AddLine("Right-Click: Open Gear Set settings", 0.7, 0.7, 0.72)
+    GameTooltip:Show()
 end
 
 local function ShowFlyoutRowTooltip(row)
@@ -808,15 +835,17 @@ local function RefreshSetSelector()
         EnsureSelectorArrow(b)
         b:SetScript("OnClick", function(_, button)
             if button == "RightButton" then
-                QuickBar.ToggleLock()
+                HideSetFlyout()
+                if ns.Options and ns.Options.Open then
+                    ns.Options.Open()
+                end
                 return
             end
             ToggleSetFlyout()
         end)
         b:SetScript("OnEnter", function(self)
             OpenSetFlyout()
-            -- Never cover the open flyout with the selector tooltip.
-            HideSelectorTooltip()
+            QB.ShowSelectorTooltip(self)
         end)
         b:SetScript("OnLeave", function()
             HideSelectorTooltip()
@@ -941,25 +970,34 @@ local function ShowSlotTooltip(btn)
         return
     end
     local SF = ns.SlotFlyout
-    -- Prefer side-by-side beside the open flyout column (never covers icons).
-    local beside = SF and SF.IsQuickBarFlyoutOpen and SF.IsQuickBarFlyoutOpen()
+    local flyout = SF and SF.GetFlyoutFrame and SF.GetFlyoutFrame()
+    -- Prefer side-by-side beside this button's open flyout column (never covers icons).
+    local beside = flyout and flyout.anchor == btn
+        and SF.IsQuickBarFlyoutOpen and SF.IsQuickBarFlyoutOpen()
         and SF.AnchorTooltipBesideFlyout and SF.AnchorTooltipBesideFlyout()
     if not beside then
         GameTooltip:SetOwner(btn, "ANCHOR_TOP")
     end
+    local equipped = SafeInvLink(btn.invSlot) ~= nil
     local shown = false
-    if GameTooltip.SetInventoryItem then
-        local ok = pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", btn.invSlot)
-        shown = ok and true or false
+    if equipped and GameTooltip.SetInventoryItem then
+        local ok, hasItem = pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", btn.invSlot)
+        shown = ok and hasItem and GameTooltip:NumLines() > 0
     end
-    if (not shown or not GameTooltip:IsShown()) and btn.itemLink then
-        pcall(GameTooltip.SetHyperlink, GameTooltip, btn.itemLink)
-        shown = true
+    if equipped and not shown then
+        local link = SafeInvLink(btn.invSlot)
+        if link then
+            local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link)
+            shown = ok and GameTooltip:NumLines() > 0
+        end
     end
-    if not shown then
+    if shown then
+        GameTooltip:AddLine("Hover to swap from bags", 0.6, 0.6, 0.63)
+    else
         local info = Const.SLOT_BY_ID[btn.invSlot]
-        GameTooltip:SetText((info and info.label) or ("Slot " .. tostring(btn.invSlot)))
-        GameTooltip:AddLine("Empty — click or hover for bag items", 0.7, 0.7, 0.72)
+        GameTooltip:SetText((info and info.label) or ("Slot " .. tostring(btn.invSlot)),
+            Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+        GameTooltip:AddLine("Empty slot — hover to equip from bags", 0.7, 0.7, 0.72)
     end
     if beside and SF.FinishTooltipBesideFlyout then
         SF.FinishTooltipBesideFlyout()
