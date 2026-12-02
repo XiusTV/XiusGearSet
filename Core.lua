@@ -25,10 +25,12 @@ ns.Options = ns.Options or {}
 ns.Events = ns.Events or {}
 ns.QuickBar = ns.QuickBar or {}
 ns.SlotFlyout = ns.SlotFlyout or {}
+ns.Svc = ns.Svc or {}
 
 local State = ns.State
 local Const = ns.Const
 local Fn = ns.Fn
+local Svc = ns.Svc
 
 Const.ADDON = addonName
 Const.TITLE = "Xius Gear Set"
@@ -103,8 +105,8 @@ Const.INV_TO_SLOTS = {
 }
 
 Const.SET_ICONS = {
-    "Interface\\Icons\\INV_Chest_Plate_20",
-    "Interface\\Icons\\INV_Misc_Gear_01",
+    "Interface\\Icons\\INV_Chest_Plate06",
+    "Interface\\Icons\\INV_Misc_Gear_08",
     "Interface\\Icons\\Ability_Warrior_DefensiveStance",
     "Interface\\Icons\\Ability_Warrior_OffensiveStance",
     "Interface\\Icons\\Ability_Racial_Avatar",
@@ -138,14 +140,28 @@ Const.DEFAULTS = {
     flyoutOrient = "HORIZONTAL",
     allowUnequip = true,
     showItemTooltips = true,
-    quickBarEnabled = true,
+    quickBarEnabled = false,
     barLocked = false,
     quickBarScale = 1,
     quickBarAlpha = 1,
-    quickBarSets = {},
-    quickBarShowTrinkets = true,
+    quickBarSets = {}, -- legacy; unused (kept for migration only)
+    quickBarDefaultSet = "", -- "" = follow Active Set; else pinned fallback when no set active
+    quickBarShowTrinkets = true, -- legacy master toggle (migrates into per-slot flags)
+    quickBarSlotTrinket1 = true,
+    quickBarSlotTrinket2 = true,
+    quickBarSlotMainHand = true,
+    quickBarSlotOffHand = true,
     eventsEnabled = true,
     eventRules = {},
+    -- Compact automation rules (per-character). Empty string = <None>.
+    auto = {
+        mounted = "",
+        swimming = "",
+        dungeon = "",
+        battleground = "",
+        world = "",
+        specByIndex = {},
+    },
     trinketQueueEnabled = true,
     trinketQueue = { [13] = {}, [14] = {} },
     trinketQueueEnabledSlots = { [13] = true, [14] = true },
@@ -155,10 +171,54 @@ Const.DEFAULTS = {
 }
 
 ---------------------------------------------------------------------------
--- Helpers
+-- XiusCore lazy services (SecretValue, CombatGate, InventoryCache, ZoneBus)
 ---------------------------------------------------------------------------
 
+function Fn.Core()
+    return _G.XiusCore
+end
+
+function Fn.EnsureService(key, name)
+    if Svc[key] ~= nil then
+        return Svc[key] ~= false and Svc[key] or nil
+    end
+    local core = Fn.Core()
+    if core and core.UseService then
+        local ok, svc = pcall(core.UseService, core, name)
+        if ok and type(svc) == "table" then
+            Svc[key] = svc
+            return svc
+        end
+    end
+    Svc[key] = false
+    return nil
+end
+
+function Fn.Secrets()
+    return Fn.EnsureService("secrets", "SecretValue")
+end
+
+function Fn.Combat()
+    return Fn.EnsureService("combat", "CombatGate")
+end
+
+function Fn.Inventory()
+    return Fn.EnsureService("inventory", "InventoryCache")
+end
+
+function Fn.Zone()
+    return Fn.EnsureService("zone", "ZoneBus")
+end
+
+function Fn.Spec()
+    return Fn.EnsureService("spec", "SpecTracker")
+end
+
 function Fn.IsSecret(value)
+    local secrets = Fn.Secrets()
+    if secrets and secrets.IsSecret then
+        return secrets:IsSecret(value) and true or false
+    end
     if value == nil then
         return false
     end
@@ -191,17 +251,6 @@ function Fn.CopyTable(src, dst)
     return dst
 end
 
-function Fn.DeepCopy(src)
-    if type(src) ~= "table" then
-        return src
-    end
-    local out = {}
-    for k, v in pairs(src) do
-        out[k] = Fn.DeepCopy(v)
-    end
-    return out
-end
-
 function Fn.Print(msg)
     if DEFAULT_CHAT_FRAME then
         DEFAULT_CHAT_FRAME:AddMessage("|cff00ccffXius|r |cffffd100Gear Set|r " .. tostring(msg))
@@ -209,6 +258,10 @@ function Fn.Print(msg)
 end
 
 function Fn.InCombat()
+    local gate = Fn.Combat()
+    if gate and gate.InCombat then
+        return gate:InCombat() and true or false
+    end
     if type(InCombatLockdown) ~= "function" then
         return false
     end
@@ -216,28 +269,53 @@ function Fn.InCombat()
     return ok and locked and true or false
 end
 
+function Fn.DeferCombat(key, fn)
+    local gate = Fn.Combat()
+    if gate and gate.Defer then
+        return gate:Defer(key, fn)
+    end
+    if type(fn) == "function" and not Fn.InCombat() then
+        pcall(fn)
+        return true
+    end
+    return false
+end
+
+function Fn.RegisterCoreCallback(eventKey, owner, fn)
+    local core = Fn.Core()
+    if not (core and core.RegisterCallback and core.Callback) then
+        return false
+    end
+    local event = core.Callback[eventKey] or eventKey
+    return core:RegisterCallback(event, owner, fn)
+end
+
 function Fn.CharKey()
     local name, realm
     if UnitFullName then
         local ok, n, r = pcall(UnitFullName, "player")
-        if ok then
+        if ok and not Fn.IsSecret(n) and not Fn.IsSecret(r) then
             name, realm = n, r
         end
     end
     if not name and UnitName then
         local ok, n = pcall(UnitName, "player")
-        if ok then
+        if ok and not Fn.IsSecret(n) then
             name = n
         end
     end
     if not realm and GetRealmName then
         local ok, r = pcall(GetRealmName)
-        if ok then
+        if ok and not Fn.IsSecret(r) then
             realm = r
         end
     end
-    name = name or "Unknown"
-    realm = realm or "Realm"
+    if type(name) ~= "string" or name == "" then
+        name = "Unknown"
+    end
+    if type(realm) ~= "string" or realm == "" then
+        realm = "Realm"
+    end
     realm = gsub(realm, "%s+", "")
     return format("%s-%s", name, realm)
 end
@@ -256,11 +334,20 @@ function Fn.GetMeta(setName)
         db.setMeta[setName] = {
             icon = nil,
             ignored = {},
+            ignoredSlots = {},
             events = {},
             note = "",
         }
     end
-    return db.setMeta[setName]
+    -- Legacy meta.ignored → ignoredSlots (canonical).
+    local meta = db.setMeta[setName]
+    if type(meta.ignoredSlots) ~= "table" then
+        meta.ignoredSlots = type(meta.ignored) == "table" and meta.ignored or {}
+    end
+    if type(meta.ignored) ~= "table" then
+        meta.ignored = meta.ignoredSlots
+    end
+    return meta
 end
 
 function Fn.ApplyLive()
@@ -272,8 +359,14 @@ function Fn.ApplyLive()
     elseif ns.SlotFlyout and ns.SlotFlyout.RefreshStrip then
         ns.SlotFlyout.RefreshStrip()
     end
+    if ns.SlotFlyout and ns.SlotFlyout.RefreshAutoPopover then
+        ns.SlotFlyout.RefreshAutoPopover()
+    end
     if ns.Events and ns.Events.Refresh then
         ns.Events.Refresh()
+    end
+    if ns.Options and ns.Options.RefreshIfOpen then
+        ns.Options.RefreshIfOpen()
     end
 end
 
@@ -320,8 +413,71 @@ local function InitDB()
     db.eventRules = db.eventRules or {}
     db.setMeta = db.setMeta or {}
     db.quickBarSets = db.quickBarSets or {}
+    if type(db.quickBarDefaultSet) ~= "string" then
+        -- Migrate first pinned Quick slot into the single default fallback.
+        local pinned = db.quickBarSets[1]
+        db.quickBarDefaultSet = (type(pinned) == "string" and pinned) or ""
+    end
+    if db.quickBarSlotTrinket1 == nil and db.quickBarShowTrinkets ~= nil then
+        local on = db.quickBarShowTrinkets ~= false
+        db.quickBarSlotTrinket1 = on
+        db.quickBarSlotTrinket2 = on
+        db.quickBarSlotMainHand = on
+        db.quickBarSlotOffHand = on
+    end
+    if db.quickBarSlotTrinket1 == nil then
+        db.quickBarSlotTrinket1 = true
+    end
+    if db.quickBarSlotTrinket2 == nil then
+        db.quickBarSlotTrinket2 = true
+    end
+    if db.quickBarSlotMainHand == nil then
+        db.quickBarSlotMainHand = true
+    end
+    if db.quickBarSlotOffHand == nil then
+        db.quickBarSlotOffHand = true
+    end
     db.trinketQueue = db.trinketQueue or { [13] = {}, [14] = {} }
     db.trinketQueueEnabledSlots = db.trinketQueueEnabledSlots or { [13] = true, [14] = true }
+    db.auto = db.auto or {}
+    local auto = db.auto
+    if type(auto.mounted) ~= "string" then
+        auto.mounted = ""
+    end
+    if type(auto.swimming) ~= "string" then
+        auto.swimming = ""
+    end
+    if type(auto.dungeon) ~= "string" then
+        auto.dungeon = ""
+    end
+    if type(auto.battleground) ~= "string" then
+        auto.battleground = ""
+    end
+    if type(auto.world) ~= "string" then
+        auto.world = ""
+    end
+    if type(auto.specByIndex) ~= "table" then
+        auto.specByIndex = {}
+    end
+    -- Migrate legacy eventRules into auto.* once.
+    if not db._autoMigratedV1 then
+        local rules = db.eventRules or {}
+        if auto.mounted == "" and type(rules.mount_on) == "string" then
+            auto.mounted = rules.mount_on
+        end
+        if auto.swimming == "" and type(rules.swimming) == "string" then
+            auto.swimming = rules.swimming
+        end
+        if auto.dungeon == "" and type(rules.instance) == "string" then
+            auto.dungeon = rules.instance
+        end
+        if auto.battleground == "" then
+            auto.battleground = (type(rules.battleground) == "string" and rules.battleground)
+                or (type(rules.arena) == "string" and rules.arena)
+                or ""
+        end
+        db._autoMigratedV1 = true
+    end
     -- Corner tabs removed; plain hover opens flyouts (Alt optional).
     if not db._flyoutHoverV2 then
         db.flyoutOnAlt = false
@@ -339,7 +495,7 @@ function Fn.OpenOptions(subTab)
         ns.Options.Open(subTab)
         return
     end
-    Fn.Print("Options are still loading. Try /xgs again in a moment.")
+    Fn.Print("Options are still loading. Try /xgear again in a moment.")
 end
 
 local function Trim(s)
@@ -347,8 +503,10 @@ local function Trim(s)
 end
 
 local function RegisterSlash()
-    SLASH_XIUSGEARSET1 = "/xgs"
-    SLASH_XIUSGEARSET2 = "/xiusgearset"
+    SLASH_XIUSGEARSET1 = "/xgear"
+    -- Legacy aliases stay bound silently so old macros keep working.
+    SLASH_XIUSGEARSET2 = "/xgs"
+    SLASH_XIUSGEARSET3 = "/xiusgearset"
     SlashCmdList.XIUSGEARSET = function(msg)
         msg = Trim(msg or "")
         local cmd, rest = msg:match("^(%S+)%s*(.-)$")

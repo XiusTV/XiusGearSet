@@ -24,7 +24,7 @@ local Options = ns.Options
 local SUB_TABS = {
     { id = "general", text = "General", width = 90 },
     { id = "sets", text = "Sets & Slots", width = 110 },
-    { id = "events", text = "Auto-Events & Trinkets", width = 160 },
+    { id = "events", text = "Automation", width = 100 },
 }
 
 local fallbackFrame
@@ -73,8 +73,19 @@ local function RefreshPage()
     end
 end
 
+function Options.RefreshIfOpen()
+    local Lib = SettingsLib()
+    if not Lib or not Lib.frame or not Lib.frame:IsShown() then
+        return
+    end
+    if Lib.page ~= "GearSet" then
+        return
+    end
+    RefreshPage()
+end
+
 local function SetNamesItems()
-    local items = { { value = "", text = "None" } }
+    local items = { { value = "", text = "<None>" } }
     local sets = Engine.ListSets and Engine.ListSets() or {}
     for i = 1, #sets do
         items[#items + 1] = { value = sets[i].name, text = sets[i].name }
@@ -101,7 +112,7 @@ local function BuildGeneral(api, db)
     end, function(value)
         db.showSetStrip = value and true or false
         Apply()
-    end, "Compact set dropdown + Save / New / Delete bar flush under CharacterFrame (no overlap with level text or model).")
+    end, "Compact set dropdown + Save / New / Delete / Auto bar flush under CharacterFrame.")
 
     api:AddCheckbox("Enable slot flyouts", function()
         return db.flyoutEnabled ~= false
@@ -141,11 +152,11 @@ local function BuildGeneral(api, db)
 
     api:AddSection("Quick Bar")
     api:AddCheckbox("Show floating quick bar", function()
-        return db.quickBarEnabled ~= false
+        return db.quickBarEnabled and true or false
     end, function(value)
         db.quickBarEnabled = value and true or false
         Apply()
-    end, "Movable mini bar with set and trinket/weapon swap buttons.")
+    end, "Shows the movable mini bar: one Set Selector flyout plus optional trinket/weapon swap buttons. Off by default.")
 
     api:AddCheckbox("Lock quick bar", function()
         if ns.QuickBar and ns.QuickBar.IsLocked then
@@ -161,13 +172,6 @@ local function BuildGeneral(api, db)
             Apply()
         end
     end, "Prevents dragging. Right-click the bar to toggle, or use XiusCore Unlock Frames.")
-
-    api:AddCheckbox("Show trinket & weapon buttons", function()
-        return db.quickBarShowTrinkets ~= false
-    end, function(value)
-        db.quickBarShowTrinkets = value and true or false
-        Apply()
-    end, "Adds Trinket and weapon slots beside the set buttons.")
 
     api:AddSlider("Quick bar scale", 0.6, 1.6, 0.05, function()
         return tonumber(db.quickBarScale) or 1
@@ -193,15 +197,61 @@ end
 
 local function BuildSets(api, db)
     api:AddSection("Equipment Sets")
-    api:AddNote("Sets use Blizzard's C_EquipmentSet API and sync across the default equipment manager. Create or update sets from the character sheet strip, or here.")
+    api:AddNote("New / Edit open an opaque picker for name, icon, and per-slot include/ignore (partial sets like Mount = Feet + Trinkets). Unchecked slots are never overwritten on Save or Equip. Character sheet checkboxes stay in sync with the selected set.")
 
     api:AddButtonGroup({
         {
             text = "New Set",
             width = 100,
             onClick = function()
-                if ns.SlotFlyout and ns.SlotFlyout.OpenEditor then
-                    ns.SlotFlyout.OpenEditor("new")
+                if Fn.InCombat() then
+                    Fn.Print("Leave combat before creating a set.")
+                    return
+                end
+                local charShown = CharacterFrame and CharacterFrame:IsShown()
+                if not charShown then
+                    if ToggleCharacter then
+                        pcall(ToggleCharacter, "PaperDollFrame")
+                    elseif CharacterFrame then
+                        CharacterFrame:Show()
+                    end
+                end
+                local open = function()
+                    if ns.SlotFlyout and ns.SlotFlyout.ShowNewSetDialog then
+                        ns.SlotFlyout.ShowNewSetDialog()
+                    elseif ns.SlotFlyout and ns.SlotFlyout.OpenEditor then
+                        ns.SlotFlyout.OpenEditor("new")
+                    end
+                end
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.05, open)
+                else
+                    open()
+                end
+            end,
+        },
+        {
+            text = "Edit Active",
+            width = 100,
+            onClick = function()
+                local name = (Engine.GetActiveSetName and Engine.GetActiveSetName())
+                    or (State and State.activeSetName)
+                    or (State and State.currentSet)
+                if not name or name == "" then
+                    local sets = Engine.ListSets and Engine.ListSets() or {}
+                    for i = 1, #sets do
+                        if sets[i].equipped then
+                            name = sets[i].name
+                            break
+                        end
+                    end
+                end
+                if name and ns.SlotFlyout and ns.SlotFlyout.OpenSetIconPicker then
+                    ns.SlotFlyout.OpenSetIconPicker(name)
+                elseif name and ns.SlotFlyout and ns.SlotFlyout.OpenEditor then
+                    ns.SlotFlyout.OpenEditor("update", name)
+                else
+                    Fn.Print("Select or equip a set first.")
                 end
             end,
         },
@@ -217,57 +267,134 @@ local function BuildSets(api, db)
 
     local sets = Engine.ListSets and Engine.ListSets() or {}
     if #sets == 0 then
-        api:AddNote("No equipment sets yet. Open your character panel and click New, or use the button above.")
+        api:AddNote("No equipment sets yet. Open your character panel and click New on the Gear Set bar.")
     else
         api:AddNote(function()
             local lines = {}
             for i = 1, #sets do
                 local s = sets[i]
-                local mark = s.equipped and " |cff66ff66(equipped)|r" or ""
-                lines[#lines + 1] = "|cffffd100" .. s.name .. "|r" .. mark
+                local mark = s.equipped and " |cff66ff66(Active)|r" or ""
+                local icon = ""
+                if s.icon then
+                    icon = "|T" .. tostring(s.icon) .. ":14:14:0:0|t "
+                end
+                lines[#lines + 1] = icon .. "|cffffd100" .. s.name .. "|r" .. mark
             end
             return table.concat(lines, "  ·  ")
         end)
     end
 
-    api:AddSection("Quick Bar Sets")
-    api:AddNote("Pick up to 6 sets to pin on the floating quick bar. Leave empty to auto-show the first sets.")
+    api:AddSection("Quick Bar")
+    api:AddNote("The floating bar always shows one Set Selector button (flyout lists every set). Optional default set is used only when no set is active. Toggle which equipment swap slots sit beside it.")
 
-    db.quickBarSets = db.quickBarSets or {}
-    for slot = 1, 6 do
-        api:AddDropdown("Quick slot " .. slot, SetNamesItems(), function()
-            return db.quickBarSets[slot] or ""
-        end, function(value)
-            if not value or value == "" then
-                db.quickBarSets[slot] = nil
-            else
-                db.quickBarSets[slot] = value
-            end
-            Apply()
-        end, "Pinned set button " .. slot .. " on the quick bar.")
+    local defaultItems = { { value = "", text = "<Active Set>" } }
+    do
+        local sets = Engine.ListSets and Engine.ListSets() or {}
+        for i = 1, #sets do
+            defaultItems[#defaultItems + 1] = { value = sets[i].name, text = sets[i].name }
+        end
     end
+    api:AddDropdown("Default QuickBar Set", defaultItems, function()
+        return db.quickBarDefaultSet or ""
+    end, function(value)
+        db.quickBarDefaultSet = (value and value ~= "") and value or ""
+        Apply()
+    end, "Shown on the Set Selector when no set is active. <Active Set> follows whatever you last equipped.")
+
+    api:AddCheckbox("Show Trinket 1", function()
+        return db.quickBarSlotTrinket1 ~= false
+    end, function(value)
+        db.quickBarSlotTrinket1 = value and true or false
+        db.quickBarShowTrinkets = nil
+        Apply()
+    end, "Quick-swap button for Trinket slot 1 beside the Set Selector.")
+
+    api:AddCheckbox("Show Trinket 2", function()
+        return db.quickBarSlotTrinket2 ~= false
+    end, function(value)
+        db.quickBarSlotTrinket2 = value and true or false
+        db.quickBarShowTrinkets = nil
+        Apply()
+    end, "Quick-swap button for Trinket slot 2 beside the Set Selector.")
+
+    api:AddCheckbox("Show Main Hand", function()
+        return db.quickBarSlotMainHand ~= false
+    end, function(value)
+        db.quickBarSlotMainHand = value and true or false
+        db.quickBarShowTrinkets = nil
+        Apply()
+    end, "Quick-swap button for Main Hand beside the Set Selector.")
+
+    api:AddCheckbox("Show Off Hand", function()
+        return db.quickBarSlotOffHand ~= false
+    end, function(value)
+        db.quickBarSlotOffHand = value and true or false
+        db.quickBarShowTrinkets = nil
+        Apply()
+    end, "Quick-swap button for Off Hand beside the Set Selector.")
 
     api:AddSection("Macros")
-    api:AddNote("/xgs equip SetName — equip a set from a macro. /xgs — open these settings.")
+    api:AddNote("/xgear equip SetName — equip a set from a macro. /xgear — open these settings.")
 end
 
 local function BuildEvents(api, db)
-    api:AddSection("Automatic Swaps")
-    api:AddCheckbox("Enable event-triggered swaps", function()
+    api:AddSection("Automation")
+    api:AddNote("Priority while Auto is on: Mounted > Swimming > Zone / Spec. Swaps never run under combat lockdown (queued via CombatGate).")
+    api:AddCheckbox("Enable Automation", function()
+        if Events.IsEnabled then
+            return Events.IsEnabled()
+        end
         return db.eventsEnabled ~= false
     end, function(value)
-        db.eventsEnabled = value and true or false
+        if Events.SetEnabled then
+            Events.SetEnabled(value and true or false)
+        else
+            db.eventsEnabled = value and true or false
+        end
         Apply()
-    end, "Switches gear sets on combat, mount, zone, swimming, and stance changes.")
+    end, "Master Auto-Swap toggle. Same control as the Auto button on the character Gear Set bar.")
 
-    db.eventRules = db.eventRules or {}
+    db.auto = db.auto or {}
     local setItems = SetNamesItems()
-    for i = 1, #Events.TRIGGERS do
+    local keys = Events.AUTO_KEYS or {
+        { id = "mounted", label = "Mounted Set", tip = "Swap when mounting; restore previous set on dismount." },
+        { id = "swimming", label = "Swimming Set", tip = "Swap in water; restore when leaving water." },
+        { id = "dungeon", label = "Dungeon / Raid Set", tip = "Equip in dungeons and raids." },
+        { id = "battleground", label = "Battleground / PvP Set", tip = "Equip in battlegrounds and arenas." },
+        { id = "world", label = "Open World / City Set", tip = "Equip in open world and cities." },
+    }
+    for i = 1, #keys do
+        local row = keys[i]
+        api:AddDropdown(row.label, setItems, function()
+            return Events.GetAuto and Events.GetAuto(row.id) or db.auto[row.id] or ""
+        end, function(value)
+            if Events.SetAuto then
+                Events.SetAuto(row.id, value)
+            else
+                db.auto[row.id] = value or ""
+            end
+            Apply()
+        end, row.tip)
+    end
+
+    api:AddDropdown("Active Spec Set", setItems, function()
+        return Events.GetAuto and Events.GetAuto("spec") or ""
+    end, function(value)
+        if Events.SetAuto then
+            Events.SetAuto("spec", value)
+        end
+        Apply()
+    end, "Optional set for your current talent / spec group. Stored per active spec index.")
+
+    api:AddSection("Combat & Stance (optional)")
+    db.eventRules = db.eventRules or {}
+    for i = 1, #(Events.TRIGGERS or {}) do
         local t = Events.TRIGGERS[i]
         api:AddDropdown(t.label, setItems, function()
             return db.eventRules[t.id] or ""
         end, function(value)
             Events.SetRule(t.id, value)
+            Apply()
         end, t.tip)
     end
 
@@ -284,12 +411,14 @@ local function BuildEvents(api, db)
         return db.trinketQueueEnabledSlots[13] ~= false
     end, function(value)
         db.trinketQueueEnabledSlots[13] = value and true or false
+        Apply()
     end, "Auto-rotate Trinket0Slot.")
 
     api:AddCheckbox("Queue Trinket slot 2 (bottom)", function()
         return db.trinketQueueEnabledSlots[14] ~= false
     end, function(value)
         db.trinketQueueEnabledSlots[14] = value and true or false
+        Apply()
     end, "Auto-rotate Trinket1Slot.")
 
     api:AddNote("Build each slot's rotation from the character sheet flyout: equip candidates into the slot, then use Save on a dedicated \"queue\" note — or list item IDs below. Queues store item IDs found in your bags.")
@@ -321,18 +450,26 @@ local function BuildEvents(api, db)
             text = "Add Worn T1",
             width = 110,
             onClick = function()
-                local id = GetInventoryItemID and GetInventoryItemID("player", 13)
+                local id
+                if GetInventoryItemID then
+                    local ok, v = pcall(GetInventoryItemID, "player", 13)
+                    if ok and v and not Fn.IsSecret(v) then
+                        id = v
+                    end
+                end
                 if id then
                     db.trinketQueue[13] = db.trinketQueue[13] or {}
                     for i = 1, #db.trinketQueue[13] do
                         if db.trinketQueue[13][i] == id then
                             Fn.Print("Already in Trinket 1 queue.")
+                            Apply()
                             RefreshPage()
                             return
                         end
                     end
                     db.trinketQueue[13][#db.trinketQueue[13] + 1] = id
                     Fn.Print("Added to Trinket 1 queue.")
+                    Apply()
                     RefreshPage()
                 end
             end,
@@ -342,6 +479,7 @@ local function BuildEvents(api, db)
             width = 80,
             onClick = function()
                 db.trinketQueue[13] = {}
+                Apply()
                 RefreshPage()
             end,
         },
@@ -355,18 +493,26 @@ local function BuildEvents(api, db)
             text = "Add Worn T2",
             width = 110,
             onClick = function()
-                local id = GetInventoryItemID and GetInventoryItemID("player", 14)
+                local id
+                if GetInventoryItemID then
+                    local ok, v = pcall(GetInventoryItemID, "player", 14)
+                    if ok and v and not Fn.IsSecret(v) then
+                        id = v
+                    end
+                end
                 if id then
                     db.trinketQueue[14] = db.trinketQueue[14] or {}
                     for i = 1, #db.trinketQueue[14] do
                         if db.trinketQueue[14][i] == id then
                             Fn.Print("Already in Trinket 2 queue.")
+                            Apply()
                             RefreshPage()
                             return
                         end
                     end
                     db.trinketQueue[14][#db.trinketQueue[14] + 1] = id
                     Fn.Print("Added to Trinket 2 queue.")
+                    Apply()
                     RefreshPage()
                 end
             end,
@@ -376,6 +522,7 @@ local function BuildEvents(api, db)
             width = 80,
             onClick = function()
                 db.trinketQueue[14] = {}
+                Apply()
                 RefreshPage()
             end,
         },
@@ -463,23 +610,23 @@ local function EnsureFallback()
     f:Hide()
     if f.SetBackdrop then
         f:SetBackdrop({
-            bgFile = Const.WHITE,
+            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
             edgeSize = 14,
             insets = { left = 4, right = 4, top = 4, bottom = 4 },
         })
-        f:SetBackdropColor(0.07, 0.06, 0.06, 0.92)
-        f:SetBackdropBorderColor(Const.GOLD[1], Const.GOLD[2], Const.GOLD[3], 1)
+        f:SetBackdropColor(0.10, 0.09, 0.08, 0.95)
+        f:SetBackdropBorderColor(0.55, 0.45, 0.30, 1)
     end
     local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOP", 0, -14)
-    title:SetTextColor(Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    title:SetTextColor(1, 0.82, 0)
     title:SetText("Xius Gear Set")
     local note = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     note:SetPoint("TOP", 0, -48)
     note:SetWidth(300)
     note:SetWordWrap(true)
-    note:SetText("Enable XiusCore for the full settings panel.\n\nSlash: /xgs   Macro: /xgs equip SetName")
+    note:SetText("Enable XiusCore for the full settings panel.\n\nSlash: /xgear   Macro: /xgear equip SetName")
     local close = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     close:SetSize(80, 22)
     close:SetPoint("BOTTOM", 0, 16)

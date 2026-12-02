@@ -1,15 +1,15 @@
 ## Interface: 16001
-## Title: |cff00ccffXius|r Gear Set
-## Notes: Gear sets, slot flyouts, event-triggered swaps, and trinket queue. Type /xgs
+## Title: |cffffd100Xius|r |cfff4a261Gear Set|r
+## Notes: Gear sets, slot flyouts, event-triggered swaps, and trinket queue. Type /xgear
 ## Author: Xius
 ## Version: 1.0.0
-## IconTexture: Interface\Icons\INV_Chest_Plate_20
+## IconTexture: Interface\Icons\INV_Chest_Plate06
 ## SavedVariables: XiusGearSetDB
 ## LoadSavedVariablesFirst: 1
 ## Category: Inventory
 ## Group: XiusCore
 ## X-Part-Of: XiusCore
-## OptionalDeps: XiusCore
+## Dependencies: XiusCore
 ## AllowLoadGameType: standard, forever, camelot
 ## DefaultState: enabled
 
