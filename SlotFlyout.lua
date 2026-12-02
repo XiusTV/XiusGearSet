@@ -124,6 +124,7 @@ local function CooldownSweep(parent, start, duration)
         local cd = CreateFrame("Cooldown", nil, parent, "CooldownFrameTemplate")
         cd:SetAllPoints()
         cd:SetDrawEdge(false)
+        cd:EnableMouse(false)
         parent._cd = cd
     end
     if start and duration and duration > 0 and (start + duration) > GetTime() then

@@ -225,6 +225,7 @@ local function EnsureCooldown(btn)
     local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
     cd:SetAllPoints()
     cd:SetDrawEdge(false)
+    cd:EnableMouse(false)
     btn.cd = cd
     return cd
 end
