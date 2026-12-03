@@ -124,6 +124,7 @@ local function CooldownSweep(parent, start, duration)
         local cd = CreateFrame("Cooldown", nil, parent, "CooldownFrameTemplate")
         cd:SetAllPoints()
         cd:SetDrawEdge(false)
+        cd:EnableMouse(false)
         parent._cd = cd
     end
     if start and duration and duration > 0 and (start + duration) > GetTime() then
@@ -168,6 +169,18 @@ function SlotFlyout.AnchorTooltipBesideFlyout()
         return false
     end
     GameTooltip:SetOwner(flyout, "ANCHOR_NONE")
+    return SlotFlyout.PlaceTooltipBesideFlyout()
+end
+
+-- Re-point an already-owned tooltip without SetOwner (which would wipe its lines).
+function SlotFlyout.PlaceTooltipBesideFlyout()
+    local flyout = SF.flyout
+    if not GameTooltip or not flyout or not flyout:IsShown() then
+        return false
+    end
+    if GameTooltip.GetOwner and GameTooltip:GetOwner() ~= flyout then
+        return false
+    end
     GameTooltip:ClearAllPoints()
     local cx = flyout.GetCenter and flyout:GetCenter()
     local ux = UIParent.GetCenter and UIParent:GetCenter()
@@ -196,7 +209,7 @@ function SlotFlyout.FinishTooltipBesideFlyout()
         return
     end
     -- Re-assert side-by-side after SetHyperlink / SetInventoryItem (they can reset points).
-    SlotFlyout.AnchorTooltipBesideFlyout()
+    SlotFlyout.PlaceTooltipBesideFlyout()
     GameTooltip:Show()
     SlotFlyout.SuppressCompareUnlessShift()
 end
@@ -225,7 +238,7 @@ local function EnsureCompareWatcher()
         end
         -- Hold Shift to peek comparisons; release to clear ShoppingTooltip clutter.
         SlotFlyout.SuppressCompareUnlessShift()
-        SlotFlyout.AnchorTooltipBesideFlyout()
+        SlotFlyout.PlaceTooltipBesideFlyout()
     end)
     return w
 end
@@ -239,7 +252,7 @@ local function SetCompareWatcherActive(active)
             C_Timer.After(0, function()
                 if SlotFlyout.IsQuickBarFlyoutOpen() then
                     SlotFlyout.SuppressCompareUnlessShift()
-                    SlotFlyout.AnchorTooltipBesideFlyout()
+                    SlotFlyout.PlaceTooltipBesideFlyout()
                 end
             end)
         end
@@ -377,6 +390,51 @@ local function EquipFromFlyout(entry, invSlot)
     DoSwap()
 end
 
+-- Bag row: SetBagItem(bag, slot). Unequip row: slot name + "moves to bag" hint.
+function SF.ShowFlyoutButtonTooltip(btn, flyout)
+    local entry = btn and btn.entry
+    if not GameTooltip or not entry then
+        return
+    end
+    local beside = flyout and flyout.fromQuickBar and SlotFlyout.AnchorTooltipBesideFlyout()
+    if not beside then
+        GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    end
+    if entry.unequip then
+        local info = Const.SLOT_BY_ID[flyout and flyout.slot or 0]
+        local slotName = (info and info.label) or "Slot"
+        GameTooltip:SetText("Unequip " .. slotName, 1, 1, 1)
+        GameTooltip:AddLine("Moves equipped item into an open bag slot", 0.7, 0.7, 0.72)
+    else
+        local shown = false
+        local bag, slot = entry.bag, entry.slot
+        if bag and slot and GameTooltip.SetBagItem then
+            local stillThere = true
+            if C_Container and C_Container.GetContainerItemID then
+                local okId, id = pcall(C_Container.GetContainerItemID, bag, slot)
+                stillThere = okId and not Fn.IsSecret(id) and id == entry.id
+            end
+            if stillThere then
+                local ok = pcall(GameTooltip.SetBagItem, GameTooltip, bag, slot)
+                shown = ok and GameTooltip:NumLines() > 0
+            end
+        end
+        if not shown and entry.link and not Fn.IsSecret(entry.link) then
+            local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, entry.link)
+            shown = ok and GameTooltip:NumLines() > 0
+        end
+        if not shown and entry.id and not Fn.IsSecret(entry.id) and GameTooltip.SetItemByID then
+            pcall(GameTooltip.SetItemByID, GameTooltip, entry.id)
+        end
+    end
+    if beside then
+        SlotFlyout.FinishTooltipBesideFlyout()
+    else
+        GameTooltip:Show()
+        SlotFlyout.SuppressCompareUnlessShift()
+    end
+end
+
 local function MakeFlyoutButton(parent)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(FLYOUT_BTN, FLYOUT_BTN)
@@ -394,38 +452,7 @@ local function MakeFlyoutButton(parent)
 
     b:SetScript("OnEnter", function(self)
         SF.hideToken = (SF.hideToken or 0) + 1
-        if not GameTooltip then
-            return
-        end
-        local beside = parent.fromQuickBar and SlotFlyout.AnchorTooltipBesideFlyout()
-        if not beside then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        end
-        if self.entry and self.entry.unequip then
-            GameTooltip:SetText("Unequip")
-            GameTooltip:AddLine("Remove the item from this slot.", 0.7, 0.7, 0.72)
-            if beside then
-                SlotFlyout.FinishTooltipBesideFlyout()
-            else
-                GameTooltip:Show()
-            end
-        elseif self.entry and self.entry.link and not Fn.IsSecret(self.entry.link) then
-            pcall(GameTooltip.SetHyperlink, GameTooltip, self.entry.link)
-            if beside then
-                SlotFlyout.FinishTooltipBesideFlyout()
-            else
-                GameTooltip:Show()
-                SlotFlyout.SuppressCompareUnlessShift()
-            end
-        elseif self.entry and self.entry.id and not Fn.IsSecret(self.entry.id) and GameTooltip.SetItemByID then
-            pcall(GameTooltip.SetItemByID, GameTooltip, self.entry.id)
-            if beside then
-                SlotFlyout.FinishTooltipBesideFlyout()
-            else
-                GameTooltip:Show()
-                SlotFlyout.SuppressCompareUnlessShift()
-            end
-        end
+        SF.ShowFlyoutButtonTooltip(self, parent)
     end)
     b:SetScript("OnLeave", function()
         if GameTooltip then
