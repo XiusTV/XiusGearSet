@@ -124,6 +124,7 @@ local function CooldownSweep(parent, start, duration)
         local cd = CreateFrame("Cooldown", nil, parent, "CooldownFrameTemplate")
         cd:SetAllPoints()
         cd:SetDrawEdge(false)
+        cd:EnableMouse(false)
         parent._cd = cd
     end
     if start and duration and duration > 0 and (start + duration) > GetTime() then
@@ -133,6 +134,7 @@ local function CooldownSweep(parent, start, duration)
         parent._cd:Clear()
         parent._cd:Hide()
     end
+    Fn.MakeClickThrough(parent._cd)
 end
 
 local function ParentFrame()
@@ -161,24 +163,32 @@ local function HideShoppingTooltips()
     end
 end
 
--- Anchor GameTooltip beside flyoutFrame; suppress ShoppingTooltip* unless Shift.
+-- Move an already-filled tooltip beside the flyout. SetOwner is NOT called here:
+-- SetOwner wipes the lines that were just added.
+function SlotFlyout.PlaceTooltipBesideFlyout()
+    local flyout = SF.flyout
+    if not GameTooltip or not flyout or not flyout:IsShown() then
+        return false
+    end
+    GameTooltip:ClearAllPoints()
+    local cx = Fn.SafeNum(flyout.GetCenter and flyout:GetCenter())
+    local ux = Fn.SafeNum(UIParent.GetCenter and UIParent:GetCenter())
+    if cx and ux and cx >= ux then
+        GameTooltip:SetPoint("BOTTOMRIGHT", flyout, "BOTTOMLEFT", -6, 0)
+    else
+        GameTooltip:SetPoint("BOTTOMLEFT", flyout, "BOTTOMRIGHT", 6, 0)
+    end
+    return true
+end
+
+-- Anchor GameTooltip beside flyoutFrame. Call this BEFORE adding lines.
 function SlotFlyout.AnchorTooltipBesideFlyout()
     local flyout = SF.flyout
     if not GameTooltip or not flyout or not flyout:IsShown() then
         return false
     end
     GameTooltip:SetOwner(flyout, "ANCHOR_NONE")
-    GameTooltip:ClearAllPoints()
-    local cx = flyout.GetCenter and flyout:GetCenter()
-    local ux = UIParent.GetCenter and UIParent:GetCenter()
-    if cx and ux and cx >= ux then
-        -- Flyout on right half → tooltip opens to the left.
-        GameTooltip:SetPoint("BOTTOMRIGHT", flyout, "BOTTOMLEFT", -6, 0)
-    else
-        -- Flyout on left half → tooltip opens to the right.
-        GameTooltip:SetPoint("BOTTOMLEFT", flyout, "BOTTOMRIGHT", 6, 0)
-    end
-    return true
+    return SlotFlyout.PlaceTooltipBesideFlyout()
 end
 
 function SlotFlyout.SuppressCompareUnlessShift()
@@ -196,7 +206,8 @@ function SlotFlyout.FinishTooltipBesideFlyout()
         return
     end
     -- Re-assert side-by-side after SetHyperlink / SetInventoryItem (they can reset points).
-    SlotFlyout.AnchorTooltipBesideFlyout()
+    -- Place, do not SetOwner: SetOwner would clear the item text just written.
+    SlotFlyout.PlaceTooltipBesideFlyout()
     GameTooltip:Show()
     SlotFlyout.SuppressCompareUnlessShift()
 end
@@ -225,7 +236,8 @@ local function EnsureCompareWatcher()
         end
         -- Hold Shift to peek comparisons; release to clear ShoppingTooltip clutter.
         SlotFlyout.SuppressCompareUnlessShift()
-        SlotFlyout.AnchorTooltipBesideFlyout()
+        SlotFlyout.PlaceTooltipBesideFlyout()
+        GameTooltip:Show()
     end)
     return w
 end
@@ -237,9 +249,10 @@ local function SetCompareWatcherActive(active)
         -- Blizzard may spawn compare tips a tick after SetInventoryItem / SetHyperlink.
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
-                if SlotFlyout.IsQuickBarFlyoutOpen() then
+                if SlotFlyout.IsQuickBarFlyoutOpen() and GameTooltip then
                     SlotFlyout.SuppressCompareUnlessShift()
-                    SlotFlyout.AnchorTooltipBesideFlyout()
+                    SlotFlyout.PlaceTooltipBesideFlyout()
+                    GameTooltip:Show()
                 end
             end)
         end
@@ -401,31 +414,31 @@ local function MakeFlyoutButton(parent)
         if not beside then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         end
-        if self.entry and self.entry.unequip then
-            GameTooltip:SetText("Unequip")
+        local entry = self.entry
+        local filled = false
+        if entry and entry.unequip then
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine("Unequip", SF.LABEL_GOLD[1], SF.LABEL_GOLD[2], SF.LABEL_GOLD[3])
             GameTooltip:AddLine("Remove the item from this slot.", 0.7, 0.7, 0.72)
-            if beside then
-                SlotFlyout.FinishTooltipBesideFlyout()
-            else
-                GameTooltip:Show()
-            end
-        elseif self.entry and self.entry.link and not Fn.IsSecret(self.entry.link) then
-            pcall(GameTooltip.SetHyperlink, GameTooltip, self.entry.link)
-            if beside then
-                SlotFlyout.FinishTooltipBesideFlyout()
-            else
-                GameTooltip:Show()
-                SlotFlyout.SuppressCompareUnlessShift()
-            end
-        elseif self.entry and self.entry.id and not Fn.IsSecret(self.entry.id) and GameTooltip.SetItemByID then
-            pcall(GameTooltip.SetItemByID, GameTooltip, self.entry.id)
-            if beside then
-                SlotFlyout.FinishTooltipBesideFlyout()
-            else
-                GameTooltip:Show()
-                SlotFlyout.SuppressCompareUnlessShift()
-            end
+            filled = true
+        elseif entry and entry.link and not Fn.IsSecret(entry.link) then
+            filled = pcall(GameTooltip.SetHyperlink, GameTooltip, entry.link) and true or false
         end
+        if not filled and entry and entry.id and not Fn.IsSecret(entry.id) and GameTooltip.SetItemByID then
+            filled = pcall(GameTooltip.SetItemByID, GameTooltip, entry.id) and true or false
+        end
+        if not filled then
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine((entry and entry.name) or "Item", SF.LABEL_GOLD[1], SF.LABEL_GOLD[2], SF.LABEL_GOLD[3])
+            GameTooltip:AddLine("Click to equip", 0.7, 0.7, 0.72)
+        end
+        if beside then
+            SlotFlyout.FinishTooltipBesideFlyout()
+        else
+            GameTooltip:Show()
+            SlotFlyout.SuppressCompareUnlessShift()
+        end
+        GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function()
         if GameTooltip then
@@ -631,11 +644,12 @@ local function AnchorQuickBarFlyout(f, anchor)
         f.stackDir = "up"
         return
     end
-    local fh = f:GetHeight() or 100
-    local _, ay = anchor:GetCenter()
+    local fh = Fn.SafeNum(f:GetHeight(), 100)
+    local _, rawAy = anchor:GetCenter()
+    local ay = Fn.SafeNum(rawAy)
     local topRoom = true
     if ay and UIParent.GetTop then
-        local uiTop = UIParent:GetTop() or 768
+        local uiTop = Fn.SafeNum(UIParent:GetTop(), 768)
         -- Not enough room above → expand cleanly below the slot.
         if (ay + 6 + fh) > (uiTop - 12) then
             topRoom = false
@@ -664,7 +678,7 @@ local function ShowFlyoutForSlot(invSlot, anchor, opts)
     end
     local f = BuildFlyoutButtons(invSlot, opts)
     if not f then
-        if fromQuickBar and Fn.Print then
+        if fromQuickBar and opts and opts.notifyEmpty and Fn.Print then
             Fn.Print("No matching bag items for that slot.")
         end
         return
@@ -680,14 +694,23 @@ local function ShowFlyoutForSlot(invSlot, anchor, opts)
     f:Show()
     f:Raise()
     SetCompareWatcherActive(fromQuickBar)
+    -- Opening the flyout must never leave the slot tooltip hidden or cleared:
+    -- re-assert it once the flyout is up (QuickBar re-owns it right after).
+    if GameTooltip and GameTooltip:IsShown() then
+        GameTooltip:Show()
+    end
 end
 
 function SlotFlyout.OpenSlot(invSlot, anchor)
     ShowFlyoutForSlot(invSlot, anchor)
 end
 
-function SlotFlyout.OpenQuickBarSlot(invSlot, anchor)
-    ShowFlyoutForSlot(invSlot, anchor, { quickBar = true })
+SF._qbOpts = SF._qbOpts or { quickBar = true, notifyEmpty = false }
+
+function SlotFlyout.OpenQuickBarSlot(invSlot, anchor, notifyEmpty)
+    SF._qbOpts.quickBar = true
+    SF._qbOpts.notifyEmpty = notifyEmpty and true or false
+    ShowFlyoutForSlot(invSlot, anchor, SF._qbOpts)
 end
 
 function SlotFlyout.HideFlyout()
@@ -1443,11 +1466,15 @@ local function LevelHeaderAnchor()
 end
 
 local function SetSlotChecksVisible(show)
+    -- Character slot frames are secure — Show/Hide taints under lockdown.
+    if Fn.InCombat and Fn.InCombat() then
+        return
+    end
     for _, cb in pairs(SF.slotChecks) do
         if show then
-            cb:Show()
+            pcall(cb.Show, cb)
         else
-            cb:Hide()
+            pcall(cb.Hide, cb)
         end
     end
 end
@@ -1490,6 +1517,10 @@ local function EnsureSlotCheck(slotInfo)
     cb:SetHitRectInsets(0, 0, 0, 0)
     cb.slotId = slotInfo.id
     cb:SetScript("OnClick", function(self)
+        -- Programmatic sync / strip refresh must never behave like a user click.
+        if SF.isSyncingChecks or SF.isRefreshingStrip then
+            return
+        end
         local included = self:GetChecked() and true or false
         SF.editIncluded[self.slotId] = included
         local name = (Engine.GetActiveSetName and Engine.GetActiveSetName())
@@ -1513,8 +1544,9 @@ local function EnsureSlotCheck(slotInfo)
                 State.isDirty = true
                 State.manualOverride = true
             end
-            if SlotFlyout.RefreshStrip then
-                SlotFlyout.RefreshStrip()
+            -- Debounced (0.05s) - never re-enters the strip refresh from a click.
+            if SF.RequestStripRefresh then
+                SF.RequestStripRefresh()
             end
         end
     end)
@@ -1529,7 +1561,13 @@ local function EnsureAllSlotChecks()
     end
 end
 
-function SlotFlyout.SyncCharacterSlotChecks(setName)
+-- Visual state only: SetChecked / Show / Hide. Never calls Click() or any
+-- OnClick handler, and never calls RefreshStrip.
+function SF.SyncChecksBody(setName)
+    -- Secure Character*Slot parents: do not touch checkboxes under lockdown.
+    if Fn.InCombat and Fn.InCombat() then
+        return
+    end
     EnsureAllSlotChecks()
     if not setName or setName == "" or not Engine.GetSetID(setName) then
         SetSlotChecksVisible(false)
@@ -1541,11 +1579,40 @@ function SlotFlyout.SyncCharacterSlotChecks(setName)
         local cb = SF.slotChecks[slot]
         if cb then
             local included = not ignored[slot]
-            cb:SetChecked(included)
+            -- Forever secret-value safe: never compare GetChecked() raw.
+            local checked
+            local okGet, raw = pcall(cb.GetChecked, cb)
+            if okGet and not (Fn.IsSecret and Fn.IsSecret(raw)) then
+                checked = raw and true or false
+            end
+            if checked == nil or checked ~= included then
+                pcall(cb.SetChecked, cb, included)
+            end
             SF.editIncluded[slot] = included
-            cb:Show()
+            if not cb:IsShown() then
+                pcall(cb.Show, cb)
+            end
         end
     end
+end
+
+-- Re-entrancy guarded (isSyncingChecks) + pcall'd so nested OnShow / OnClick
+-- callbacks can never recurse back into this function.
+function SlotFlyout.SyncCharacterSlotChecks(setName)
+    if SF.isSyncingChecks then
+        return
+    end
+    -- Secure Character*Slot parents: Show/SetChecked is forbidden under lockdown.
+    -- Out of combat, still sync even during the post-equip IsAddonEquipping window.
+    if Fn.InCombat and Fn.InCombat() then
+        return
+    end
+    if Engine.equipInProgress then
+        return
+    end
+    SF.isSyncingChecks = true
+    pcall(SF.SyncChecksBody, setName)
+    SF.isSyncingChecks = false
 end
 
 local function ExitInlineEdit()
@@ -1862,17 +1929,28 @@ local function OpenDropMenu()
     local menu = EnsureDropMenu()
     StyleStripBar(menu)
     local sets = Engine.ListSets()
-    local rows = { { name = "", label = "<No Set>", icon = nil } }
+    local rows = {
+        { name = "", label = "<No Set>", icon = nil, kind = "clear" },
+        { name = "__UNEQUIP_ALL__", label = "<Unequip All>", icon = SF.UNEQUIP_ICON, kind = "unequip" },
+    }
+    local activeName = (Engine.GetActiveSetName and Engine.GetActiveSetName())
+        or State.activeSetName
+        or State.currentSet
     for i = 1, #sets do
-        local mark = sets[i].equipped and " |cff66ff66(Active)|r" or ""
+        local isActive = sets[i].equipped
+            or (activeName and activeName == sets[i].name)
+        local mark = isActive and " |cff66ff66(Active)|r" or ""
         rows[#rows + 1] = {
             name = sets[i].name,
             label = sets[i].name .. mark,
             icon = sets[i].icon,
+            kind = "set",
+            orderIndex = i,
+            orderTotal = #sets,
         }
     end
 
-    local width = max(180, strip.drop:GetWidth() + 24)
+    local width = max(220, (Fn.SafeNum(strip.drop:GetWidth(), 156) or 156) + 64)
     local rowH = 22
     for i = 1, max(#menu.buttons, #rows) do
         local b = menu.buttons[i]
@@ -1887,9 +1965,10 @@ local function OpenDropMenu()
             b.icon = icon
             local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             fs:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-            fs:SetPoint("RIGHT", -26, 0)
+            fs:SetPoint("RIGHT", -58, 0)
             fs:SetJustifyH("LEFT")
             b.label = fs
+
             local edit = CreateFrame("Button", nil, b)
             edit:SetSize(16, 16)
             edit:SetPoint("RIGHT", -4, 0)
@@ -1897,7 +1976,7 @@ local function OpenDropMenu()
             edit:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
             edit:SetScript("OnClick", function(self)
                 local row = self:GetParent()
-                if row and row.setName and row.setName ~= "" then
+                if row and row.kind == "set" and row.setName and row.setName ~= "" then
                     HideDropMenu()
                     OpenSetIconPicker("edit", row.setName)
                 end
@@ -1915,12 +1994,81 @@ local function OpenDropMenu()
                 end
             end)
             b.editBtn = edit
+
+            local down = CreateFrame("Button", nil, b)
+            down:SetSize(14, 14)
+            down:SetPoint("RIGHT", edit, "LEFT", -2, 0)
+            down:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+            down:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Down")
+            down:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+            down:SetScript("OnClick", function(self)
+                local row = self:GetParent()
+                if row and row.kind == "set" and row.setName and Engine.MoveSet then
+                    if Engine.MoveSet(row.setName, 1) then
+                        OpenDropMenu()
+                    end
+                end
+            end)
+            down:SetScript("OnEnter", function(self)
+                if GameTooltip then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText("Move set down")
+                    GameTooltip:Show()
+                end
+            end)
+            down:SetScript("OnLeave", function()
+                if GameTooltip then
+                    GameTooltip:Hide()
+                end
+            end)
+            b.downBtn = down
+
+            local up = CreateFrame("Button", nil, b)
+            up:SetSize(14, 14)
+            up:SetPoint("RIGHT", down, "LEFT", -1, 0)
+            up:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollUp-Up")
+            up:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollUp-Down")
+            up:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+            up:SetScript("OnClick", function(self)
+                local row = self:GetParent()
+                if row and row.kind == "set" and row.setName and Engine.MoveSet then
+                    if Engine.MoveSet(row.setName, -1) then
+                        OpenDropMenu()
+                    end
+                end
+            end)
+            up:SetScript("OnEnter", function(self)
+                if GameTooltip then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText("Move set up")
+                    GameTooltip:Show()
+                end
+            end)
+            up:SetScript("OnLeave", function()
+                if GameTooltip then
+                    GameTooltip:Hide()
+                end
+            end)
+            b.upBtn = up
+
             local hl = b:CreateTexture(nil, "HIGHLIGHT")
             hl:SetAllPoints()
             Paint(hl, SF.BRONZE[1], SF.BRONZE[2], SF.BRONZE[3], 0.25)
             b:SetScript("OnClick", function(self, button)
-                if self.setName == "" then
+                if self.kind == "clear" or self.setName == "" then
                     SetSelected(nil, false)
+                    return
+                end
+                if self.kind == "unequip" then
+                    HideDropMenu()
+                    if Engine.UnequipAll then
+                        Engine.UnequipAll()
+                    end
+                    local stripFrame = SF.strip
+                    if stripFrame then
+                        stripFrame.selected = nil
+                    end
+                    SlotFlyout.RefreshStrip()
                     return
                 end
                 if button == "RightButton" then
@@ -1930,24 +2078,92 @@ local function OpenDropMenu()
                 end
                 SetSelected(self.setName, true)
             end)
+            b:SetScript("OnEnter", function(self)
+                if not GameTooltip then
+                    return
+                end
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:ClearLines()
+                if self.kind == "clear" then
+                    GameTooltip:AddLine("No Set", SF.LABEL_GOLD[1], SF.LABEL_GOLD[2], SF.LABEL_GOLD[3])
+                    GameTooltip:AddLine("Clear the selected set.", 0.7, 0.7, 0.72)
+                elseif self.kind == "unequip" then
+                    GameTooltip:AddLine("Unequip All", SF.LABEL_GOLD[1], SF.LABEL_GOLD[2], SF.LABEL_GOLD[3])
+                    GameTooltip:AddLine("Remove all equipped gear.", 0.7, 0.7, 0.72)
+                    GameTooltip:AddLine("Shirt and Tabard stay on.", 0.7, 0.7, 0.72)
+                else
+                    GameTooltip:AddLine(self.setName or "Set", SF.LABEL_GOLD[1], SF.LABEL_GOLD[2], SF.LABEL_GOLD[3])
+                    GameTooltip:AddLine("Left-Click to equip", 0.7, 0.7, 0.72)
+                    GameTooltip:AddLine("Right-Click to edit name & icon", 0.7, 0.7, 0.72)
+                    GameTooltip:AddLine("Use arrows to reorder the list", 0.7, 0.7, 0.72)
+                end
+                GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave", function()
+                if GameTooltip then
+                    GameTooltip:Hide()
+                end
+            end)
             menu.buttons[i] = b
         end
         if i <= #rows then
             local row = rows[i]
             b.setName = row.name
+            b.kind = row.kind or "set"
             b.label:SetText(row.label)
-            if row.name == "" then
+            if row.kind == "clear" then
                 b.icon:SetTexture(SF.EMPTY_SLOT_ICON)
                 b.icon:SetVertexColor(0.55, 0.55, 0.55)
                 if b.editBtn then
                     b.editBtn:Hide()
                 end
+                if b.upBtn then
+                    b.upBtn:Hide()
+                end
+                if b.downBtn then
+                    b.downBtn:Hide()
+                end
+                b.label:SetPoint("RIGHT", -8, 0)
+            elseif row.kind == "unequip" then
+                b.icon:SetTexture(row.icon or SF.UNEQUIP_ICON)
+                b.icon:SetVertexColor(1, 0.55, 0.45)
+                if b.editBtn then
+                    b.editBtn:Hide()
+                end
+                if b.upBtn then
+                    b.upBtn:Hide()
+                end
+                if b.downBtn then
+                    b.downBtn:Hide()
+                end
+                b.label:SetPoint("RIGHT", -8, 0)
             else
                 b.icon:SetTexture(row.icon or Const.QUESTION)
                 b.icon:SetVertexColor(1, 1, 1)
                 if b.editBtn then
                     b.editBtn:Show()
                 end
+                if b.upBtn then
+                    b.upBtn:Show()
+                    if row.orderIndex and row.orderIndex <= 1 then
+                        b.upBtn:Disable()
+                        b.upBtn:SetAlpha(0.35)
+                    else
+                        b.upBtn:Enable()
+                        b.upBtn:SetAlpha(1)
+                    end
+                end
+                if b.downBtn then
+                    b.downBtn:Show()
+                    if row.orderIndex and row.orderTotal and row.orderIndex >= row.orderTotal then
+                        b.downBtn:Disable()
+                        b.downBtn:SetAlpha(0.35)
+                    else
+                        b.downBtn:Enable()
+                        b.downBtn:SetAlpha(1)
+                    end
+                end
+                b.label:SetPoint("RIGHT", -58, 0)
             end
             b:ClearAllPoints()
             b:SetPoint("TOPLEFT", 4, -4 - (i - 1) * rowH)
@@ -2051,7 +2267,7 @@ local function OpenAutoMenu(anchor, key, labelFs)
         menu:SetBackdropColor(0.07, 0.06, 0.06, 1)
     end
     local items = AutoSetItems()
-    local width = max(140, (anchor and anchor:GetWidth()) or 140)
+    local width = max(140, (anchor and Fn.SafeNum(anchor:GetWidth(), 140)) or 140)
     for i = 1, max(#menu.buttons, #items) do
         local b = menu.buttons[i]
         if not b then
@@ -2139,9 +2355,11 @@ local function MakeAutoRow(parent, y, labelText, key)
 end
 
 local function EnsureAutoPopover()
-    -- Rebuild older narrow popovers so Battleground / PvP no longer clips.
-    if SF.autoPopover and (SF.autoPopover:GetWidth() or 0) < 300 then
-        SF.autoPopover:Hide()
+    -- Rebuild older popovers missing Primary/Secondary Spec rows (or too short/narrow).
+    local old = SF.autoPopover
+    if old and (not old.dropPrimary or (Fn.SafeNum(old:GetWidth(), 0) or 0) < 300
+        or (Fn.SafeNum(old:GetHeight(), 0) or 0) < 210) then
+        old:Hide()
         SF.autoPopover = nil
         local orphan = _G.XiusGearSetAutoPopover
         if orphan then
@@ -2155,7 +2373,7 @@ local function EnsureAutoPopover()
     end
     local template = BackdropTemplateMixin and "BackdropTemplate" or nil
     local f = CreateFrame("Frame", "XiusGearSetAutoPopover", UIParent, template)
-    f:SetSize(310, 168)
+    f:SetSize(310, 220)
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetFrameLevel(200)
     f:EnableMouse(true)
@@ -2198,6 +2416,8 @@ local function EnsureAutoPopover()
     f.dropSwimming = MakeAutoRow(f, -84, "Swimming Set", "swimming")
     f.dropDungeon = MakeAutoRow(f, -110, "Dungeon / Raid", "dungeon")
     f.dropBattleground = MakeAutoRow(f, -136, "Battleground / PvP", "battleground")
+    f.dropPrimary = MakeAutoRow(f, -162, "Primary Spec", "spec1")
+    f.dropSecondary = MakeAutoRow(f, -188, "Secondary Spec", "spec2")
 
     f:SetScript("OnHide", function()
         HideAutoMenus()
@@ -2245,6 +2465,8 @@ function SlotFlyout.RefreshAutoPopover()
     Fill(f.dropSwimming, "swimming")
     Fill(f.dropDungeon, "dungeon")
     Fill(f.dropBattleground, "battleground")
+    Fill(f.dropPrimary, "spec1")
+    Fill(f.dropSecondary, "spec2")
 end
 
 function SlotFlyout.ToggleAutoPopover()
@@ -2264,7 +2486,7 @@ function SlotFlyout.ToggleAutoPopover()
     else
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
     end
-    f:SetSize(310, 168)
+    f:SetSize(310, 220)
     ApplyDarkDialog(f, true)
     if f.SetBackdropColor then
         f:SetBackdropColor(0.07, 0.06, 0.06, 1)
@@ -2478,7 +2700,7 @@ local function EnsureStrip()
     return f
 end
 
-function SlotFlyout.RefreshStrip()
+function SF.RefreshStripBody()
     local db = State.db
     local f = EnsureStrip()
     if not db or db.enabled == false or db.showSetStrip == false then
@@ -2571,6 +2793,36 @@ function SlotFlyout.RefreshStrip()
         end
     end
     f:Show()
+end
+
+-- Re-entrancy guarded (isRefreshingStrip) + pcall'd: nested OnShow / OnClick /
+-- bag-update callbacks that reach RefreshStrip while it is already running are
+-- dropped instead of recursing ("script ran too long").
+function SlotFlyout.RefreshStrip()
+    if SF.isRefreshingStrip then
+        return
+    end
+    SF.isRefreshingStrip = true
+    pcall(SF.RefreshStripBody)
+    SF.isRefreshingStrip = false
+    -- Do not Print here — AddMessage during equip/UI refresh stacks overflowed chat.
+end
+
+-- Debounce: any number of requests inside 0.05s run RefreshStrip exactly once
+-- (bulk gear swaps fire dozens of BAG_UPDATE / UNIT_INVENTORY_CHANGED events).
+function SF.RequestStripRefresh()
+    if SF.stripTimerPending then
+        return
+    end
+    if not (C_Timer and C_Timer.After) then
+        SlotFlyout.RefreshStrip()
+        return
+    end
+    SF.stripTimerPending = true
+    C_Timer.After(0.05, function()
+        SF.stripTimerPending = false
+        SlotFlyout.RefreshStrip()
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -2685,20 +2937,7 @@ local function HookCharacterSheetVisibility()
 end
 
 local function ThrottledStripRefresh()
-    local now = GetTime()
-    if SF._stripThrottle and (now - SF._stripThrottle) < 0.05 then
-        if not SF._stripPending and C_Timer and C_Timer.After then
-            SF._stripPending = true
-            C_Timer.After(0.05, function()
-                SF._stripPending = false
-                SF._stripThrottle = GetTime()
-                SlotFlyout.RefreshStrip()
-            end)
-        end
-        return
-    end
-    SF._stripThrottle = now
-    SlotFlyout.RefreshStrip()
+    SF.RequestStripRefresh()
 end
 
 function SlotFlyout.OnLogin()
@@ -2721,9 +2960,16 @@ function SlotFlyout.OnLogin()
     SF.watcher = watcher
     watcher:RegisterEvent("ADDON_LOADED")
     watcher:RegisterEvent("EQUIPMENT_SETS_CHANGED")
+    -- Bulk gear swaps spam these; ThrottledStripRefresh coalesces them (0.05s).
+    watcher:RegisterEvent("BAG_UPDATE_DELAYED")
+    if watcher.RegisterUnitEvent then
+        pcall(watcher.RegisterUnitEvent, watcher, "UNIT_INVENTORY_CHANGED", "player")
+    else
+        watcher:RegisterEvent("UNIT_INVENTORY_CHANGED")
+    end
     watcher:SetScript("OnEvent", function(_, event, name)
         if event == "ADDON_LOADED" then
-            if name == "Blizzard_CharacterUI" or name == "Blizzard_UIPanels_Game" then
+            if not Fn.IsSecret(name) and (name == "Blizzard_CharacterUI" or name == "Blizzard_UIPanels_Game") then
                 local hook = SlotFlyout.HookAllSlots or Fn.HookAllSlots
                 if hook then
                     hook()
@@ -2731,6 +2977,12 @@ function SlotFlyout.OnLogin()
                 HookCharacterSheetVisibility()
                 SlotFlyout.RefreshStrip()
             end
+            return
+        end
+        if State.db and State.db.enabled == false then
+            return
+        end
+        if event == "UNIT_INVENTORY_CHANGED" and name ~= nil and (Fn.IsSecret(name) or name ~= "player") then
             return
         end
         ThrottledStripRefresh()

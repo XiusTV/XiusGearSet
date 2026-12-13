@@ -166,6 +166,7 @@ Const.DEFAULTS = {
     trinketQueue = { [13] = {}, [14] = {} },
     trinketQueueEnabledSlots = { [13] = true, [14] = true },
     setMeta = {},
+    setOrder = {}, -- custom display order for equipment set names
     stripPoint = nil,
     quickBarPoint = nil,
 }
@@ -192,6 +193,13 @@ function Fn.EnsureService(key, name)
     end
     Svc[key] = false
     return nil
+end
+
+function Fn.SafeNum(v, fallback)
+    if Fn.IsSecret(v) or type(v) ~= "number" then
+        return fallback
+    end
+    return v
 end
 
 function Fn.Secrets()
@@ -228,6 +236,12 @@ function Fn.IsSecret(value)
             return true
         end
     end
+    if type(issecrettable) == "function" then
+        local ok, secret = pcall(issecrettable, value)
+        if ok and secret == true then
+            return true
+        end
+    end
     if type(canaccessvalue) == "function" then
         local ok, access = pcall(canaccessvalue, value)
         if not ok or access == false then
@@ -251,22 +265,68 @@ function Fn.CopyTable(src, dst)
     return dst
 end
 
+Const.CHAT_PREFIX = "|cffFFD100[Xius Gear Set]|r"
+
+-- Re-entrancy guard: AddMessage during a deep equip/UI stack caused C stack
+-- overflow via CircularBuffer PushFront. Drop nested prints instead.
+local printBusy = false
 function Fn.Print(msg)
-    if DEFAULT_CHAT_FRAME then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff00ccffXius|r |cffffd100Gear Set|r " .. tostring(msg))
+    if printBusy then
+        return
+    end
+    if not DEFAULT_CHAT_FRAME then
+        return
+    end
+    printBusy = true
+    pcall(DEFAULT_CHAT_FRAME.AddMessage, DEFAULT_CHAT_FRAME, Const.CHAT_PREFIX .. " " .. tostring(msg))
+    printBusy = false
+end
+
+-- Cooldown swipes (and any other decorative overlay) must never take the mouse,
+-- or they block / clear the tooltip of the button underneath.
+-- Keep only EnableMouse(false) — no EnableMouseMotion / SetPropagateMouseMotion (taint).
+function Fn.MakeClickThrough(frame)
+    if not frame then
+        return
+    end
+    if frame.EnableMouse then
+        frame:EnableMouse(false)
     end
 end
 
 function Fn.InCombat()
+    -- Protected APIs key off lockdown; treat either lockdown or combat as blocked.
+    if type(InCombatLockdown) == "function" then
+        local ok, locked = pcall(InCombatLockdown)
+        if not ok or locked then
+            return true
+        end
+    end
     local gate = Fn.Combat()
     if gate and gate.InCombat then
         return gate:InCombat() and true or false
     end
-    if type(InCombatLockdown) ~= "function" then
-        return false
+    if UnitAffectingCombat then
+        local ok, fighting = pcall(UnitAffectingCombat, "player")
+        if not ok or fighting then
+            return true
+        end
     end
-    local ok, locked = pcall(InCombatLockdown)
-    return ok and locked and true or false
+    return false
+end
+
+function Fn.InLockdown()
+    if type(InCombatLockdown) == "function" then
+        local ok, locked = pcall(InCombatLockdown)
+        if not ok or locked then
+            return true
+        end
+    end
+    local gate = Fn.Combat()
+    if gate and gate.InLockdown then
+        return gate:InLockdown() and true or false
+    end
+    return false
 end
 
 function Fn.DeferCombat(key, fn)
@@ -412,6 +472,9 @@ local function InitDB()
     db.dbVersion = Const.DB_VERSION
     db.eventRules = db.eventRules or {}
     db.setMeta = db.setMeta or {}
+    if type(db.setOrder) ~= "table" then
+        db.setOrder = {}
+    end
     db.quickBarSets = db.quickBarSets or {}
     if type(db.quickBarDefaultSet) ~= "string" then
         -- Migrate first pinned Quick slot into the single default fallback.
@@ -514,6 +577,12 @@ local function RegisterSlash()
         if cmd == "equip" and rest and rest ~= "" then
             if ns.Engine and ns.Engine.EquipSet then
                 ns.Engine.EquipSet(rest)
+            end
+            return
+        end
+        if cmd == "unequip" or cmd == "naked" then
+            if ns.Engine and ns.Engine.UnequipAll then
+                ns.Engine.UnequipAll()
             end
             return
         end

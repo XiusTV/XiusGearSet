@@ -163,7 +163,7 @@ function QuickBar.SetLocked(locked, silent)
     if not silent then
         if DEFAULT_CHAT_FRAME then
             local status = db.barLocked and "Bar Locked" or "Bar Unlocked"
-            DEFAULT_CHAT_FRAME:AddMessage("|cff00ccffXius|r |cffffd100Gear Set:|r " .. status)
+            DEFAULT_CHAT_FRAME:AddMessage(Const.CHAT_PREFIX .. " " .. status)
         end
     end
     NotifyOptions()
@@ -211,6 +211,7 @@ local function EnsureCooldown(btn)
     local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
     cd:SetAllPoints()
     cd:SetDrawEdge(false)
+    cd:EnableMouse(false)
     btn.cd = cd
     return cd
 end
@@ -224,6 +225,7 @@ local function SetCooldown(btn, start, duration)
         cd:Clear()
         cd:Hide()
     end
+    Fn.MakeClickThrough(cd)
 end
 
 local function MakeIconButton(parent, size)
@@ -392,6 +394,9 @@ local function EnsureBar()
     end)
     lockBtn:SetScript("OnEnter", function(self)
         ShowBarTooltip(self)
+        if GameTooltip then
+            GameTooltip:Show()
+        end
     end)
     lockBtn:SetScript("OnLeave", function()
         if GameTooltip then
@@ -487,18 +492,50 @@ local function HideSelectorTooltip()
     end
 end
 
+-- Tooltip for the Set Selector button. Sits on the side opposite the flyout so
+-- it never covers the open set list.
+local function ShowSelectorTooltip(sel)
+    if not GameTooltip or not sel then
+        return
+    end
+    local anchorSide = (QB.flyoutOpensUp ~= false) and "ANCHOR_BOTTOM" or "ANCHOR_TOP"
+    GameTooltip:SetOwner(sel, anchorSide)
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine("Set Selector", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    local name = sel.setName
+    if name and name ~= "" then
+        GameTooltip:AddLine("Current set: |cffffffff" .. name .. "|r", 0.75, 0.75, 0.78)
+    else
+        GameTooltip:AddLine("No gear set selected", 0.75, 0.75, 0.78)
+    end
+    GameTooltip:AddLine("Left-Click: open / close the set list", 0.7, 0.7, 0.72)
+    GameTooltip:AddLine("Right-Click: lock / unlock the bar", 0.7, 0.7, 0.72)
+    GameTooltip:Show()
+end
+
 local function ShowFlyoutRowTooltip(row)
     local f = QB.setFlyout
     if not GameTooltip or not row or not row.setName or not f then
         return
     end
-    GameTooltip:SetOwner(f, "ANCHOR_NONE")
+    GameTooltip:SetOwner(row, "ANCHOR_NONE")
     GameTooltip:ClearAllPoints()
     GameTooltip:SetPoint("LEFT", f, "RIGHT", 6, 0)
     GameTooltip:ClearLines()
     GameTooltip:AddLine(row.setName, Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
     GameTooltip:AddLine("Left-Click to equip", 0.7, 0.7, 0.72)
     GameTooltip:AddLine("Right-Click to edit icon / slots", 0.7, 0.7, 0.72)
+    GameTooltip:Show()
+end
+
+local function ShowFlyoutEditTooltip(btn)
+    if not GameTooltip or not btn then
+        return
+    end
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine("Edit set", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    GameTooltip:AddLine("Change the name, icon and slots of this set.", 0.7, 0.7, 0.72)
     GameTooltip:Show()
 end
 
@@ -608,6 +645,17 @@ local function OpenSetFlyout()
                     ns.SlotFlyout.OpenSetIconPicker(row.setName)
                 end
             end)
+            edit:SetScript("OnEnter", function(self)
+                ShowFlyoutEditTooltip(self)
+                if GameTooltip then
+                    GameTooltip:Show()
+                end
+            end)
+            edit:SetScript("OnLeave", function()
+                if GameTooltip then
+                    GameTooltip:Hide()
+                end
+            end)
             b.editBtn = edit
             -- Real Blizzard check — never Unicode ✓ / ✔ / ● (missing-glyph ▯).
             local check = b:CreateTexture(nil, "OVERLAY")
@@ -643,6 +691,9 @@ local function OpenSetFlyout()
             end)
             b:SetScript("OnEnter", function(self)
                 ShowFlyoutRowTooltip(self)
+                if GameTooltip then
+                    GameTooltip:Show()
+                end
             end)
             b:SetScript("OnLeave", function(self)
                 if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == f then
@@ -762,10 +813,10 @@ local function OpenSetFlyout()
     end
     -- Prefer opening above; flip below when there is not enough screen space.
     local opensUp = true
-    local selTop = sel.GetTop and sel:GetTop()
-    local uiTop = UIParent.GetTop and UIParent:GetTop()
-    local selBot = sel.GetBottom and sel:GetBottom()
-    local uiBot = UIParent.GetBottom and UIParent:GetBottom()
+    local selTop = Fn.SafeNum(sel.GetTop and sel:GetTop())
+    local uiTop = Fn.SafeNum(UIParent.GetTop and UIParent:GetTop())
+    local selBot = Fn.SafeNum(sel.GetBottom and sel:GetBottom())
+    local uiBot = Fn.SafeNum(UIParent.GetBottom and UIParent:GetBottom())
     if selTop and uiTop and (uiTop - selTop) < (flyH + 8) then
         local roomBelow = (selBot and uiBot) and (selBot - uiBot) or 0
         if roomBelow >= (flyH + 8) then
@@ -781,8 +832,13 @@ local function OpenSetFlyout()
     end
     f:Show()
     f:Raise()
-    HideSelectorTooltip()
     SetSelectorArrowDir(opensUp)
+    -- Explicitly (re)show the selector tooltip once the flyout is open; it is
+    -- anchored on the opposite side so it never covers the set rows.
+    ShowSelectorTooltip(sel)
+    if GameTooltip then
+        GameTooltip:Show()
+    end
 end
 
 local function ToggleSetFlyout()
@@ -815,10 +871,19 @@ local function RefreshSetSelector()
         end)
         b:SetScript("OnEnter", function(self)
             OpenSetFlyout()
-            -- Never cover the open flyout with the selector tooltip.
-            HideSelectorTooltip()
+            ShowSelectorTooltip(self)
+            if GameTooltip then
+                GameTooltip:Show()
+            end
         end)
-        b:SetScript("OnLeave", function()
+        b:SetScript("OnLeave", function(self)
+            if self:IsMouseOver() then
+                ShowSelectorTooltip(self)
+                if GameTooltip then
+                    GameTooltip:Show()
+                end
+                return
+            end
             HideSelectorTooltip()
             if C_Timer and C_Timer.After then
                 C_Timer.After(0.15, function()
@@ -924,13 +989,13 @@ local function EmptySlotTexture(invSlot)
     return Const.QUESTION
 end
 
-local function OpenQuickBarFlyout(btn)
+local function OpenQuickBarFlyout(btn, notifyEmpty)
     if not btn or not btn.invSlot then
         return
     end
     local SF = ns.SlotFlyout
     if SF and SF.OpenQuickBarSlot then
-        SF.OpenQuickBarSlot(btn.invSlot, btn)
+        SF.OpenQuickBarSlot(btn.invSlot, btn, notifyEmpty and true or false)
     elseif SF and SF.OpenSlot then
         SF.OpenSlot(btn.invSlot, btn)
     end
@@ -949,26 +1014,28 @@ local function ShowSlotTooltip(btn)
     end
     local shown = false
     if GameTooltip.SetInventoryItem then
-        local ok = pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", btn.invSlot)
-        shown = ok and true or false
+        local ok, hasItem = pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", btn.invSlot)
+        shown = (ok and hasItem) and true or false
     end
-    if (not shown or not GameTooltip:IsShown()) and btn.itemLink then
-        pcall(GameTooltip.SetHyperlink, GameTooltip, btn.itemLink)
-        shown = true
+    if not shown and btn.itemLink then
+        local okLink = pcall(GameTooltip.SetHyperlink, GameTooltip, btn.itemLink)
+        shown = okLink and true or false
     end
     if not shown then
         local info = Const.SLOT_BY_ID[btn.invSlot]
-        GameTooltip:SetText((info and info.label) or ("Slot " .. tostring(btn.invSlot)))
-        GameTooltip:AddLine("Empty — click or hover for bag items", 0.7, 0.7, 0.72)
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine((info and info.label) or ("Slot " .. tostring(btn.invSlot)),
+            Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+        GameTooltip:AddLine("Empty - click or hover for bag items", 0.7, 0.7, 0.72)
     end
     if beside and SF.FinishTooltipBesideFlyout then
         SF.FinishTooltipBesideFlyout()
     else
-        GameTooltip:Show()
         if SF and SF.SuppressCompareUnlessShift then
             SF.SuppressCompareUnlessShift()
         end
     end
+    GameTooltip:Show()
 end
 
 local function RefreshTrinketButtons()
@@ -991,13 +1058,23 @@ local function RefreshTrinketButtons()
                         QuickBar.ToggleLock()
                         return
                     end
-                    OpenQuickBarFlyout(self)
+                    OpenQuickBarFlyout(self, true)
                 end)
                 b:SetScript("OnEnter", function(self)
-                    OpenQuickBarFlyout(self)
+                    OpenQuickBarFlyout(self, false)
                     ShowSlotTooltip(self)
+                    if GameTooltip then
+                        GameTooltip:Show()
+                    end
                 end)
-                b:SetScript("OnLeave", function()
+                b:SetScript("OnLeave", function(self)
+                    if self:IsMouseOver() then
+                        ShowSlotTooltip(self)
+                        if GameTooltip then
+                            GameTooltip:Show()
+                        end
+                        return
+                    end
                     if GameTooltip then
                         GameTooltip:Hide()
                     end

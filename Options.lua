@@ -197,8 +197,6 @@ end
 
 local function BuildSets(api, db)
     api:AddSection("Equipment Sets")
-    api:AddNote("New / Edit open an opaque picker for name, icon, and per-slot include/ignore (partial sets like Mount = Feet + Trinkets). Unchecked slots are never overwritten on Save or Equip. Character sheet checkboxes stay in sync with the selected set.")
-
     api:AddButtonGroup({
         {
             text = "New Set",
@@ -269,11 +267,15 @@ local function BuildSets(api, db)
     if #sets == 0 then
         api:AddNote("No equipment sets yet. Open your character panel and click New on the Gear Set bar.")
     else
+        api:AddNote("Order matches the Character panel set dropdown. Use the up/down arrows there to rearrange.")
         api:AddNote(function()
             local lines = {}
+            local activeName = (Engine.GetActiveSetName and Engine.GetActiveSetName())
+                or (State and (State.activeSetName or State.currentSet))
             for i = 1, #sets do
                 local s = sets[i]
-                local mark = s.equipped and " |cff66ff66(Active)|r" or ""
+                local isActive = s.equipped or (activeName and activeName == s.name)
+                local mark = isActive and " |cff66ff66(Active)|r" or ""
                 local icon = ""
                 if s.icon then
                     icon = "|T" .. tostring(s.icon) .. ":14:14:0:0|t "
@@ -283,10 +285,9 @@ local function BuildSets(api, db)
             return table.concat(lines, "  ·  ")
         end)
     end
+    api:AddNote("Unequip All (shirt + tabard kept) is in the Gear Set dropdown, or type /xgear unequip.")
 
     api:AddSection("Quick Bar")
-    api:AddNote("The floating bar always shows one Set Selector button (flyout lists every set). Optional default set is used only when no set is active. Toggle which equipment swap slots sit beside it.")
-
     local defaultItems = { { value = "", text = "<Active Set>" } }
     do
         local sets = Engine.ListSets and Engine.ListSets() or {}
@@ -332,14 +333,10 @@ local function BuildSets(api, db)
         db.quickBarShowTrinkets = nil
         Apply()
     end, "Quick-swap button for Off Hand beside the Set Selector.")
-
-    api:AddSection("Macros")
-    api:AddNote("/xgear equip SetName — equip a set from a macro. /xgear — open these settings.")
 end
 
 local function BuildEvents(api, db)
     api:AddSection("Automation")
-    api:AddNote("Priority while Auto is on: Mounted > Swimming > Zone / Spec. Swaps never run under combat lockdown (queued via CombatGate).")
     api:AddCheckbox("Enable Automation", function()
         if Events.IsEnabled then
             return Events.IsEnabled()
@@ -377,15 +374,6 @@ local function BuildEvents(api, db)
         end, row.tip)
     end
 
-    api:AddDropdown("Active Spec Set", setItems, function()
-        return Events.GetAuto and Events.GetAuto("spec") or ""
-    end, function(value)
-        if Events.SetAuto then
-            Events.SetAuto("spec", value)
-        end
-        Apply()
-    end, "Optional set for your current talent / spec group. Stored per active spec index.")
-
     api:AddSection("Combat & Stance (optional)")
     db.eventRules = db.eventRules or {}
     for i = 1, #(Events.TRIGGERS or {}) do
@@ -420,8 +408,6 @@ local function BuildEvents(api, db)
         db.trinketQueueEnabledSlots[14] = value and true or false
         Apply()
     end, "Auto-rotate Trinket1Slot.")
-
-    api:AddNote("Build each slot's rotation from the character sheet flyout: equip candidates into the slot, then use Save on a dedicated \"queue\" note — or list item IDs below. Queues store item IDs found in your bags.")
 
     db.trinketQueue = db.trinketQueue or { [13] = {}, [14] = {} }
 

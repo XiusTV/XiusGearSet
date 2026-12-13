@@ -50,7 +50,26 @@ Events.AUTO_KEYS = {
     { id = "dungeon", label = "Dungeon / Raid Set", tip = "Equip when entering a dungeon, raid, or scenario." },
     { id = "battleground", label = "Battleground / PvP Set", tip = "Equip when entering a battleground or arena." },
     { id = "world", label = "Open World / City Set", tip = "Equip when returning to open world or a city." },
+    { id = "spec1", label = "Primary Spec", tip = "Equip this set when you activate talent group 1 (primary)." },
+    { id = "spec2", label = "Secondary Spec", tip = "Equip this set when you activate talent group 2 (offspec)." },
 }
+
+-- Map UI auto keys → dual-talent index (TBC / Forever has two talent groups).
+local function SpecKeyIndex(key)
+    if key == "spec1" or key == "primary" then
+        return 1
+    end
+    if key == "spec2" or key == "secondary" then
+        return 2
+    end
+    if type(key) == "string" then
+        local n = key:match("^spec(%d+)$")
+        if n then
+            return tonumber(n)
+        end
+    end
+    return nil
+end
 
 local function DB()
     return State.db
@@ -139,30 +158,69 @@ local function SafeStance()
     return form or 0
 end
 
+-- Primary / Secondary automation keys map to dual-talent GROUPS (1 / 2),
+-- never talent-tree tabs (Balance / Feral / Resto). SpecTracker reports tree
+-- index, so Prefer GetActiveTalentGroup first.
 local function SpecIndex()
+    if GetActiveTalentGroup then
+        local ok, g = pcall(GetActiveTalentGroup)
+        if ok and not Fn.IsSecret(g) then
+            local n = tonumber(g)
+            if n and n >= 1 then
+                return n
+            end
+        end
+    end
+    if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
+        local ok, g = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+        if ok and not Fn.IsSecret(g) then
+            local n = tonumber(g)
+            if n and n >= 1 then
+                return n
+            end
+        end
+    end
+    if GetActiveSpecGroup then
+        local ok, g = pcall(GetActiveSpecGroup)
+        if ok and not Fn.IsSecret(g) then
+            local n = tonumber(g)
+            if n and n >= 1 then
+                return n
+            end
+        end
+    end
+    -- Last resort: only trust SpecTracker when the index is a dual-spec group (1–2).
     local spec = Fn.Spec and Fn.Spec()
     if spec and spec.Get then
         local snap = spec:Get()
         if type(snap) == "table" and type(snap.spec) == "table" then
             local idx = tonumber(snap.spec.index)
-            if idx then
+            if idx and idx >= 1 and idx <= 2 then
                 return idx
             end
         end
     end
-    if GetActiveTalentGroup then
-        local ok, g = pcall(GetActiveTalentGroup)
-        if ok and not Fn.IsSecret(g) then
-            return tonumber(g)
-        end
-    end
-    if GetSpecialization then
-        local ok, g = pcall(GetSpecialization)
-        if ok and not Fn.IsSecret(g) then
-            return tonumber(g)
-        end
-    end
     return nil
+end
+
+local function ApplyTalentGroupSwap(forceRecheck)
+    if not EV.eventsOn then
+        return
+    end
+    local idx = SpecIndex()
+    if idx and idx ~= EV.lastSpecIndex then
+        EV.lastSpecIndex = idx
+        Events.EvaluateContext("spec", true)
+        return
+    end
+    -- ACTIVE_TALENT_GROUP_CHANGED can fire before GetActiveTalentGroup updates.
+    if forceRecheck and C_Timer and C_Timer.After and not EV.specRecheckPending then
+        EV.specRecheckPending = true
+        C_Timer.After(0.2, function()
+            EV.specRecheckPending = false
+            ApplyTalentGroupSwap(false)
+        end)
+    end
 end
 
 local function ZoneKindFromSnap(snap)
@@ -232,12 +290,17 @@ function Events.GetAuto(key)
     if not auto then
         return ""
     end
+    auto.specByIndex = auto.specByIndex or {}
+    -- Explicit primary / secondary (or legacy "spec" = currently active group).
+    local fixed = SpecKeyIndex(key)
+    if fixed then
+        return auto.specByIndex[tostring(fixed)] or auto.specByIndex[fixed] or ""
+    end
     if key == "spec" then
         local idx = SpecIndex()
         if not idx then
             return ""
         end
-        auto.specByIndex = auto.specByIndex or {}
         return auto.specByIndex[tostring(idx)] or auto.specByIndex[idx] or ""
     end
     local value = auto[key]
@@ -252,9 +315,18 @@ function Events.SetAuto(key, setName)
     if setName == "" or setName == "None" or setName == "<None>" or setName == nil then
         setName = ""
     end
-    if key == "spec" then
+    auto.specByIndex = auto.specByIndex or {}
+    local fixed = SpecKeyIndex(key)
+    if fixed then
+        local id = tostring(fixed)
+        if setName == "" then
+            auto.specByIndex[id] = nil
+            auto.specByIndex[fixed] = nil
+        else
+            auto.specByIndex[id] = setName
+        end
+    elseif key == "spec" then
         local idx = SpecIndex()
-        auto.specByIndex = auto.specByIndex or {}
         if idx then
             local id = tostring(idx)
             if setName == "" then
@@ -330,10 +402,23 @@ local function DoEquip(setName, reason)
         State.isDirty = false
     end
     Engine.EquipSet(setName)
+    -- Keep the strip / dropdown Active marker on the set we just auto-equipped.
+    if Engine.SetActiveSetName then
+        Engine.SetActiveSetName(setName)
+    else
+        State.activeSetName = setName
+        State.currentSet = setName
+    end
     if reason == "restore" then
         ClearAutoState()
     else
         EV.autoReason = reason
+    end
+    if ns.SlotFlyout and ns.SlotFlyout.RefreshStrip then
+        ns.SlotFlyout.RefreshStrip()
+    end
+    if Fn.ApplyLive then
+        Fn.ApplyLive()
     end
     return true
 end
@@ -578,7 +663,22 @@ function Events.EvaluateContext(why, forceTransition)
     if EV.autoReason == "mounted" or EV.autoReason == "swimming" then
         return
     end
-    if why ~= "zone" and why ~= "spec" and why ~= "login" and why ~= "dismount" and why ~= "leave-water" then
+    -- Talent-group swaps always honor Primary/Secondary bindings (zone sets do not block them).
+    if why == "spec" then
+        local idx = SpecIndex()
+        if idx then
+            local auto = Auto()
+            if auto then
+                auto.specByIndex = auto.specByIndex or {}
+                local specSet = CleanSetName(auto.specByIndex[tostring(idx)] or auto.specByIndex[idx])
+                if specSet then
+                    DoEquip(specSet, "spec:" .. tostring(idx))
+                end
+            end
+        end
+        return
+    end
+    if why ~= "zone" and why ~= "login" and why ~= "dismount" and why ~= "leave-water" then
         return
     end
     local setName, reason, kind = ZoneOrSpecSet()
@@ -843,9 +943,25 @@ local function OnEvent(_, event, ...)
         OnMountEdge()
         return
     end
+    if event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        -- Args are usually (newGroup, oldGroup); prefer the event payload over a lagged API read.
+        local curr = ...
+        local n = tonumber(curr)
+        if n and n >= 1 and not Fn.IsSecret(curr) and n ~= EV.lastSpecIndex then
+            EV.lastSpecIndex = n
+            Events.EvaluateContext("spec", true)
+            return
+        end
+        ApplyTalentGroupSwap(true)
+        return
+    end
+    if event == "PLAYER_TALENT_UPDATE" then
+        ApplyTalentGroupSwap(true)
+        return
+    end
     if event == "MIRROR_TIMER_START" then
         local timer = ...
-        if timer == "BREATH" then
+        if not Fn.IsSecret(timer) and timer == "BREATH" then
             local swimming = true
             if swimming ~= EV.wasSwimming then
                 EV.wasSwimming = swimming
@@ -869,6 +985,8 @@ local function RegisterAutoEvents()
     EV.frame:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
     EV.frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
     EV.frame:RegisterEvent("MIRROR_TIMER_START")
+    EV.frame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+    EV.frame:RegisterEvent("PLAYER_TALENT_UPDATE")
     -- Forever 16001 / Retail: player auras are UNIT_AURA via RegisterUnitEvent.
     -- Never RegisterEvent("UPDATE_AURA") — that Classic Era event does not exist here.
     pcall(EV.frame.RegisterUnitEvent, EV.frame, "UNIT_AURA", "player")
@@ -882,6 +1000,8 @@ local function UnregisterAutoEvents()
     EV.frame:UnregisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
     EV.frame:UnregisterEvent("UPDATE_SHAPESHIFT_FORM")
     EV.frame:UnregisterEvent("MIRROR_TIMER_START")
+    EV.frame:UnregisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+    EV.frame:UnregisterEvent("PLAYER_TALENT_UPDATE")
     EV.frame:UnregisterEvent("UNIT_AURA")
     EV.autoEventsRegistered = false
 end
@@ -914,14 +1034,12 @@ local function BindCoreBuses()
         if EV.eventsOn then
             FireLegacy("combat_leave")
         end
-        if Engine.FlushCombatQueue then
-            if Fn.DeferCombat then
-                Fn.DeferCombat("XiusGearSet.Flush", function()
-                    Engine.FlushCombatQueue()
-                end)
-            else
-                Engine.FlushCombatQueue()
-            end
+        -- Delayed flush: DeferCombat runs immediately when lockdown is already
+        -- clear, which re-entered equip mid-stack. Schedule past this event.
+        if Engine.ScheduleDelayedFlush then
+            Engine.ScheduleDelayedFlush(0.1)
+        elseif Engine.FlushCombatQueue then
+            Engine.FlushCombatQueue()
         end
         Events.ProcessTrinketQueue()
         -- Do not EvaluateContext here — that re-equipped sets after every fight.
@@ -932,14 +1050,8 @@ local function BindCoreBuses()
         end
     end)
     Fn.RegisterCoreCallback("Spec", "XiusGearSet.Events", function()
-        if not EV.eventsOn then
-            return
-        end
-        local idx = SpecIndex()
-        if idx and idx ~= EV.lastSpecIndex then
-            EV.lastSpecIndex = idx
-            Events.EvaluateContext("spec", true)
-        end
+        -- SpecTracker also fires on tree/rating changes; only act on talent-group edges.
+        ApplyTalentGroupSwap(false)
     end)
     -- Gear updates never trigger set automation — only manual-override detection
     -- and the optional trinket cooldown queue.

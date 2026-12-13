@@ -187,11 +187,14 @@ local function RestoreOneSlot(slot, value)
         return
     end
     if type(value) == "string" then
+        local id = tonumber(match(value, "item:(%d+)"))
+        if id and Engine.FindItem(id) == nil then
+            return
+        end
         if ItemAPI and ItemAPI.EquipItemByName then
             pcall(ItemAPI.EquipItemByName, value, slot)
             return
         end
-        local id = tonumber(match(value, "item:(%d+)"))
         if id then
             Engine.EquipItemByID(id, slot, nil, nil, { fromAddon = true })
         end
@@ -333,6 +336,83 @@ function Engine.GetSetInfo(nameOrID)
     }
 end
 
+-- Keep db.setOrder in sync with live Blizzard equipment sets.
+function Engine.SyncSetOrder(names)
+    local db = State.db
+    if not db then
+        return
+    end
+    if type(db.setOrder) ~= "table" then
+        db.setOrder = {}
+    end
+    local order = db.setOrder
+    local present = {}
+    if type(names) == "table" then
+        for i = 1, #names do
+            local n = names[i]
+            if type(n) == "string" and n ~= "" then
+                present[n] = true
+            end
+        end
+    end
+    for i = #order, 1, -1 do
+        if not present[order[i]] then
+            table.remove(order, i)
+        end
+    end
+    local inOrder = {}
+    for i = 1, #order do
+        inOrder[order[i]] = true
+    end
+    if type(names) == "table" then
+        for i = 1, #names do
+            local n = names[i]
+            if type(n) == "string" and n ~= "" and not inOrder[n] then
+                order[#order + 1] = n
+                inOrder[n] = true
+            end
+        end
+    end
+end
+
+-- Move a set one step in the custom order. delta = -1 (up) or 1 (down).
+function Engine.MoveSet(name, delta)
+    if type(name) ~= "string" or name == "" then
+        return false
+    end
+    delta = tonumber(delta) or 0
+    if delta ~= 1 and delta ~= -1 then
+        return false
+    end
+    local db = State.db
+    if not db then
+        return false
+    end
+    -- Ensure order includes every current set before swapping.
+    Engine.ListSets()
+    local order = db.setOrder
+    if type(order) ~= "table" then
+        return false
+    end
+    local idx
+    for i = 1, #order do
+        if order[i] == name then
+            idx = i
+            break
+        end
+    end
+    if not idx then
+        return false
+    end
+    local newIdx = idx + delta
+    if newIdx < 1 or newIdx > #order then
+        return false
+    end
+    order[idx], order[newIdx] = order[newIdx], order[idx]
+    Fn.ApplyLive()
+    return true
+end
+
 function Engine.ListSets()
     local list = {}
     if not ES then
@@ -348,7 +428,24 @@ function Engine.ListSets()
             list[#list + 1] = info
         end
     end
+    local names = {}
+    for i = 1, #list do
+        names[i] = list[i].name
+    end
+    Engine.SyncSetOrder(names)
+    local orderIndex = {}
+    local order = State.db and State.db.setOrder
+    if type(order) == "table" then
+        for i = 1, #order do
+            orderIndex[order[i]] = i
+        end
+    end
     sort(list, function(a, b)
+        local ia = orderIndex[a.name] or 9999
+        local ib = orderIndex[b.name] or 9999
+        if ia ~= ib then
+            return ia < ib
+        end
         return (a.name or "") < (b.name or "")
     end)
     return list
@@ -392,33 +489,45 @@ function Engine.IsSlotIgnored(name, slot)
     return ignored and ignored[slot] and true or false
 end
 
+-- Returns (items, ignoredAll):
+--   items[slot]  = itemID (> 0) or 0 (empty) for every non-ignored slot Blizzard reports
+--   ignoredAll   = { [slot] = true } merge of the addon ignore map + Blizzard ignore flags
 function Engine.GetSetItemIDs(name)
     local out = {}
+    local ignoredAll = {}
     local id = Engine.GetSetID(name)
     if not id or not ES then
-        return out
+        return out, ignoredAll
     end
     local okI, ids = pcall(ES.GetItemIDs, id)
     local okG, blizzardIgnored = pcall(ES.GetIgnoredSlots, id)
     if not okI or type(ids) ~= "table" then
-        return out
+        return out, ignoredAll
     end
     local ignored = Engine.GetIgnoredSlots(name)
     for slot = 1, 19 do
         local forceIgnore = ignored and ignored[slot]
         local blizzardIgnore = okG and type(blizzardIgnored) == "table" and blizzardIgnored[slot]
-        if not forceIgnore and not blizzardIgnore then
+        if forceIgnore or blizzardIgnore then
+            ignoredAll[slot] = true
+        else
             local item = ids[slot]
             if item ~= nil and not Fn.IsSecret(item) then
-                if type(item) == "number" and item > 0 then
+                if type(item) == "number" and item > 1 then
                     out[slot] = item
-                elseif item == 0 or item == -1 then
+                elseif item == 1 then
+                    -- Blizzard's "ignored slot" marker (no real item has ID 1).
+                    ignoredAll[slot] = true
+                elseif item == -1 then
+                    -- Blizzard's "missing/deleted item" marker: never collapse to 0 (empty).
+                    out[slot] = -1
+                elseif item == 0 then
                     out[slot] = 0
                 end
             end
         end
     end
-    return out
+    return out, ignoredAll
 end
 
 -- IgnoreSlotForSave(slot) ALWAYS ignores that slot (no boolean arg).
@@ -489,33 +598,282 @@ function Engine.RebuildItemSetIndex()
 end
 
 -- Snapshot currently equipped items for included (non-ignored) slots only.
+--
+-- Also writes meta.slots[slot], one record per saved slot:
+--   intentionally empty : { isEmpty = true,  slot, slotName, slotLabel }
+--   holds an item       : { isEmpty = false, itemID, itemLink, itemName, slot, slotName, slotLabel }
+-- Ignored slots get no record. A slot that cannot be read right now keeps its old record.
 function Engine.SnapshotEquipped(name)
     local meta = Fn.GetMeta(name)
     if not meta then
         return {}
     end
     local items = {}
+    local slots = {}
+    local oldSlots = type(meta.slots) == "table" and meta.slots or {}
     local ignored = Engine.GetIgnoredSlots(name)
     for i = 1, #Const.SLOTS do
-        local slot = Const.SLOTS[i].id
+        local info = Const.SLOTS[i]
+        local slot = info.id
         if not ignored[slot] then
             local id
+            local readable = true
             if GetInventoryItemID then
                 local ok, v = pcall(GetInventoryItemID, "player", slot)
                 if ok and not Fn.IsSecret(v) then
                     id = v
+                else
+                    readable = false
                 end
             end
-            if id and id > 0 then
+            if not readable then
+                if oldSlots[slot] then
+                    slots[slot] = oldSlots[slot]
+                    items[slot] = oldSlots[slot].itemID or 0
+                end
+            elseif id and id > 0 then
                 items[slot] = id
+                local link
+                if GetInventoryItemLink then
+                    local okL, l = pcall(GetInventoryItemLink, "player", slot)
+                    if okL and type(l) == "string" and not Fn.IsSecret(l) then
+                        link = l
+                    end
+                end
+                local itemName = link and match(link, "%[(.-)%]") or nil
+                if not itemName and ItemAPI and ItemAPI.GetItemNameByID then
+                    local okN, n = pcall(ItemAPI.GetItemNameByID, id)
+                    if okN and type(n) == "string" and not Fn.IsSecret(n) then
+                        itemName = n
+                    end
+                end
+                slots[slot] = {
+                    isEmpty = false,
+                    itemID = id,
+                    itemLink = link,
+                    itemName = itemName,
+                    slot = slot,
+                    slotName = info.name,
+                    slotLabel = info.label,
+                }
             else
                 items[slot] = 0
+                slots[slot] = {
+                    isEmpty = true,
+                    slot = slot,
+                    slotName = info.name,
+                    slotLabel = info.label,
+                }
             end
         end
     end
     meta.items = items
+    meta.slots = slots
     Engine.InvalidateItemSetIndex()
     return items
+end
+
+---------------------------------------------------------------------------
+-- Item lookup + equip planning (intentionally empty vs. missing items)
+---------------------------------------------------------------------------
+
+-- Bank / warband bank container IDs for this client (falls back to classic layout).
+function Engine.GetBankBagIDs()
+    local ids, seen = {}, {}
+    local function add(bagID)
+        if type(bagID) == "number" and not seen[bagID] then
+            seen[bagID] = true
+            ids[#ids + 1] = bagID
+        end
+    end
+    local bagEnum = Enum and Enum.BagIndex
+    if type(bagEnum) == "table" then
+        for key, bagID in pairs(bagEnum) do
+            if type(key) == "string" and string.find(string.lower(key), "bank", 1, true) then
+                add(bagID)
+            end
+        end
+    end
+    if #ids == 0 then
+        add(-1)
+        add(-3)
+        local first = (tonumber(NUM_BAG_SLOTS) or 4) + 1
+        for bagID = first, first + (tonumber(NUM_BANKBAGSLOTS) or 7) - 1 do
+            add(bagID)
+        end
+    end
+    return ids
+end
+
+function Engine.IsItemInBank(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 or Fn.IsSecret(itemID) then
+        return false
+    end
+    if ItemAPI and ItemAPI.GetItemCount then
+        local okT, total = pcall(ItemAPI.GetItemCount, itemID, true, false, true, true)
+        local okC, carried = pcall(ItemAPI.GetItemCount, itemID, false, false, false, false)
+        if okT and okC and type(total) == "number" and type(carried) == "number"
+            and not Fn.IsSecret(total) and not Fn.IsSecret(carried) and total > carried then
+            return true
+        end
+    end
+    if Container then
+        local ids = Engine.GetBankBagIDs()
+        for i = 1, #ids do
+            local bag = ids[i]
+            local okN, n = pcall(Container.GetContainerNumSlots, bag)
+            n = okN and not Fn.IsSecret(n) and tonumber(n) or 0
+            for slot = 1, n do
+                local ok, id = pcall(Container.GetContainerItemID, bag, slot)
+                if ok and not Fn.IsSecret(id) and id == itemID then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Where is this item right now?  "equip" | "bag" | "bank" | nil (nowhere).
+function Engine.LocateItem(itemID)
+    local bag = Engine.FindItem(itemID)
+    if bag ~= nil then
+        return (bag == -1) and "equip" or "bag"
+    end
+    if Engine.IsItemInBank(itemID) then
+        return "bank"
+    end
+    return nil
+end
+
+-- Printable item text: real link if known, else [Name], else [Item 12345].
+function Engine.DescribeItem(itemID, itemLink, itemName)
+    if type(itemLink) == "string" and itemLink ~= "" and not Fn.IsSecret(itemLink) then
+        return itemLink
+    end
+    itemID = tonumber(itemID)
+    if itemID and itemID > 0 and ItemAPI then
+        if ItemAPI.GetItemInfo then
+            local okI, n, l = pcall(ItemAPI.GetItemInfo, itemID)
+            if okI and type(l) == "string" and not Fn.IsSecret(l) then
+                return l
+            end
+            if okI and (type(itemName) ~= "string" or itemName == "") and type(n) == "string" and not Fn.IsSecret(n) then
+                itemName = n
+            end
+        end
+        if (type(itemName) ~= "string" or itemName == "") and ItemAPI.GetItemNameByID then
+            local okN, n = pcall(ItemAPI.GetItemNameByID, itemID)
+            if okN and type(n) == "string" and not Fn.IsSecret(n) then
+                itemName = n
+            end
+        end
+    end
+    if type(itemName) == "string" and itemName ~= "" then
+        return "[" .. itemName .. "]"
+    end
+    return "[Item " .. tostring(itemID or "?") .. "]"
+end
+
+local function WornItemID(slot)
+    if not GetInventoryItemID then
+        return 0
+    end
+    local ok, w = pcall(GetInventoryItemID, "player", slot)
+    if ok and not Fn.IsSecret(w) and w then
+        return w
+    end
+    return 0
+end
+
+-- Decide what to do per slot. Each entry: { slot, label, action, itemID, text }
+--   action "equip"   : saved item is available - equip it
+--   action "empty"   : slot was intentionally saved empty - unequip what is worn
+--   action "missing" : saved item exists nowhere (deleted/sold/disenchanted) - leave slot alone
+--   action "bank"    : saved item is only in the bank - leave slot alone
+function Engine.BuildEquipPlan(name, items, ignoredAll)
+    local plan = {}
+    if type(items) ~= "table" or type(ignoredAll) ~= "table" then
+        items, ignoredAll = Engine.GetSetItemIDs(name)
+    end
+    local meta = Fn.GetMeta(name)
+    local rec = meta and type(meta.slots) == "table" and meta.slots or {}
+    local legacyItems = meta and type(meta.items) == "table" and meta.items or {}
+    local isUnequipAllSet = meta and meta.unequipAll == true or false
+    for slot = 1, 19 do
+        if not ignoredAll[slot] then
+            local info = Const.SLOT_BY_ID[slot]
+            local label = (info and info.label) or ("Slot " .. slot)
+            local id = items[slot]
+            local r = rec[slot]
+            local savedID = (r and not r.isEmpty and type(r.itemID) == "number" and r.itemID > 0 and r.itemID)
+                or (type(legacyItems[slot]) == "number" and legacyItems[slot] > 0 and legacyItems[slot])
+                or nil
+            local entry
+            if id == -1 then
+                -- Blizzard explicitly flagged this slot's item as deleted/missing: NEVER unequip.
+                local missID = savedID or 0
+                local text = (missID > 0)
+                    and Engine.DescribeItem(missID, r and r.itemLink or nil, r and r.itemName or nil)
+                    or "saved item"
+                entry = { action = "missing", itemID = missID, text = text }
+            elseif type(id) == "number" and id > 0 then
+                local where = Engine.LocateItem(id)
+                local sameRec = r and not r.isEmpty and r.itemID == id
+                local text = Engine.DescribeItem(id, sameRec and r.itemLink or nil, sameRec and r.itemName or nil)
+                if where == nil then
+                    entry = { action = "missing", itemID = id, text = text }
+                elseif where == "bank" then
+                    entry = { action = "bank", itemID = id, text = text }
+                else
+                    entry = { action = "equip", itemID = id, text = text }
+                end
+            elseif id == 0 or id == nil then
+                if (r and r.isEmpty == true) or isUnequipAllSet then
+                    -- Slot was explicitly saved empty or belongs to an intentional unequip-all set.
+                    entry = { action = "empty", itemID = 0, explicitEmpty = true }
+                elseif savedID then
+                    -- We have a saved item record for this slot: equip if present, otherwise skip.
+                    local where = Engine.LocateItem(savedID)
+                    local text = Engine.DescribeItem(savedID, r and r.itemLink or nil, r and r.itemName or nil)
+                    if where == nil then
+                        entry = { action = "missing", itemID = savedID, text = text }
+                    elseif where == "bank" then
+                        entry = { action = "bank", itemID = savedID, text = text }
+                    else
+                        entry = { action = "equip", itemID = savedID, text = text }
+                    end
+                end
+                -- Otherwise (no explicit empty record and no item ID): skip slot completely and
+                -- keep the currently equipped item untouched.
+            end
+            if entry then
+                entry.slot = slot
+                entry.label = label
+                plan[#plan + 1] = entry
+            end
+        end
+    end
+    return plan
+end
+
+-- Chat callout for every saved piece that could not be equipped.
+function Engine.ReportPlanProblems(setName, plan)
+    local count = 0
+    for i = 1, #plan do
+        local e = plan[i]
+        if e.action == "missing" or e.action == "bank" then
+            count = count + 1
+            local keep = (WornItemID(e.slot) ~= 0) and "keeping current item equipped." or "leaving the slot unchanged."
+            if e.action == "missing" then
+                Fn.Print("Missing " .. e.text .. " on " .. e.label .. " \226\128\148 " .. keep)
+            else
+                Fn.Print(e.text .. " is only in your bank (" .. e.label .. ") \226\128\148 " .. keep)
+            end
+        end
+    end
+    return count
 end
 
 function Engine.CreateSet(name, icon, ignoredSlots)
@@ -604,6 +962,9 @@ local function MigrateSetNameRefs(oldName, newName)
             if src.items and not dst.items then
                 dst.items = src.items
             end
+            if src.slots and not dst.slots then
+                dst.slots = src.slots
+            end
             if src.events and not dst.events then
                 dst.events = src.events
             end
@@ -645,6 +1006,13 @@ local function MigrateSetNameRefs(oldName, newName)
     end
     if db.quickBarDefaultSet == oldName then
         db.quickBarDefaultSet = newName
+    end
+    if type(db.setOrder) == "table" then
+        for i = 1, #db.setOrder do
+            if db.setOrder[i] == oldName then
+                db.setOrder[i] = newName
+            end
+        end
     end
     if State.activeSetName == oldName or State.currentSet == oldName then
         local dirty, over = State.isDirty, State.manualOverride
@@ -713,6 +1081,13 @@ function Engine.DeleteSet(name)
         for i = #db.quickBarSets, 1, -1 do
             if db.quickBarSets[i] == name then
                 table.remove(db.quickBarSets, i)
+            end
+        end
+    end
+    if db and type(db.setOrder) == "table" then
+        for i = #db.setOrder, 1, -1 do
+            if db.setOrder[i] == name then
+                table.remove(db.setOrder, i)
             end
         end
     end
@@ -923,7 +1298,10 @@ function Engine.EquipItemByID(itemID, invSlot, fromBag, fromSlot, opts)
     opts = type(opts) == "table" and opts or nil
     local fromAddon = (opts and opts.fromAddon) or Engine.IsAddonEquipping()
 
-    if Fn.InCombat() and not Const.COMBAT_SLOTS[invSlot] then
+    -- Forever / Classic: PickupInventoryItem / PutItemInSlot / EquipCursorItem are
+    -- protected under lockdown for EVERY slot (including weapons). Never call them
+    -- while locked — queue and finish after PLAYER_REGEN_ENABLED.
+    if Fn.InCombat() or (Fn.InLockdown and Fn.InLockdown()) then
         Engine.combatQueue[invSlot] = itemID
         Engine.StartCombatWatcher()
         return false
@@ -1052,12 +1430,54 @@ end
 -- Set equip + combat queue
 ---------------------------------------------------------------------------
 
-function Engine.StartCombatWatcher()
-    -- CombatGate drains the defer queue on PLAYER_REGEN_ENABLED.
-    if Fn.DeferCombat then
-        Fn.DeferCombat("XiusGearSet.Flush", function()
-            Engine.FlushCombatQueue()
+-- Out-of-combat retries (locked slots / busy cursor) must NEVER flush
+-- synchronously — DeferCombat runs immediately when not locked down, which
+-- re-entered EquipItemByID → StartCombatWatcher → Flush → stack overflow.
+function Engine.ScheduleDelayedFlush(delay)
+    if Engine._flushScheduled then
+        return
+    end
+    Engine._flushScheduled = true
+    delay = tonumber(delay) or 0.1
+    local function run()
+        Engine._flushScheduled = false
+        Engine.FlushCombatQueue()
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(delay, run)
+        return
+    end
+    if not Engine._flushTicker then
+        local f = CreateFrame("Frame")
+        Engine._flushTicker = f
+        f.elapsed = 0
+        f:SetScript("OnUpdate", function(self, elapsed)
+            self.elapsed = (self.elapsed or 0) + (elapsed or 0)
+            if self.elapsed < delay then
+                return
+            end
+            self:SetScript("OnUpdate", nil)
+            self.elapsed = 0
+            run()
         end)
+    end
+end
+
+function Engine.StartCombatWatcher()
+    -- Always schedule via timer — never FlushCombatQueue on this call stack.
+    -- CombatGate:Defer can run immediately when lockdown is already clear,
+    -- which re-entered EquipItemByID → StartCombatWatcher → stack overflow.
+    if Fn.InCombat() or (Fn.InLockdown and Fn.InLockdown()) then
+        if Fn.DeferCombat then
+            Fn.DeferCombat("XiusGearSet.Flush", function()
+                Engine.ScheduleDelayedFlush(0.05)
+            end)
+        end
+        -- Belt-and-suspenders: also arm a delayed flush so a missed regen still drains.
+        Engine.ScheduleDelayedFlush(0.25)
+    else
+        -- Slot locked / targeting / mid-swap: retry after locks clear.
+        Engine.ScheduleDelayedFlush(0.1)
     end
     if Engine._aliveWatcher then
         return
@@ -1067,50 +1487,145 @@ function Engine.StartCombatWatcher()
     Engine._aliveWatcher = f
     f:RegisterEvent("PLAYER_UNGHOST")
     f:RegisterEvent("PLAYER_ALIVE")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
     f:SetScript("OnEvent", function()
-        if Fn.DeferCombat then
-            Fn.DeferCombat("XiusGearSet.Flush", function()
-                Engine.FlushCombatQueue()
-            end)
-        else
-            Engine.FlushCombatQueue()
-        end
+        Engine.ScheduleDelayedFlush(0.1)
     end)
 end
 
 function Engine.FlushCombatQueue()
     -- UseEquipmentSet is #nocombat — never call it under lockdown.
+    if Engine._flushingQueue then
+        return
+    end
     if Fn.InCombat() then
         return
     end
-    -- Pending mount/dismount restore runs before set/item combat queues.
-    if Engine.pendingEquip then
-        local run = Engine.pendingEquip
-        Engine.pendingEquip = nil
-        pcall(run)
-    end
-    Engine.BeginEquipPass()
-    if Engine.pendingSet then
-        local name = Engine.pendingSet
-        Engine.pendingSet = nil
-        wipe(Engine.combatQueue)
+    Engine._flushingQueue = true
+    local ok, err = pcall(function()
+        -- Pending mount/dismount restore runs before set/item combat queues.
+        if Engine.pendingEquip then
+            local run = Engine.pendingEquip
+            Engine.pendingEquip = nil
+            pcall(run)
+        end
+        Engine.BeginEquipPass()
+        if Engine.pendingSet then
+            local name = Engine.pendingSet
+            Engine.pendingSet = nil
+            wipe(Engine.combatQueue)
+            Engine.EndEquipPass()
+            if Engine.EquipSet(name) then
+                Fn.Print("Equipped set: " .. name)
+            end
+            return
+        end
+        -- Drain a bounded number of slots per flush so locked items reschedule
+        -- instead of looping forever in this call stack.
+        local guard = 0
+        local slot, item = next(Engine.combatQueue)
+        while slot and guard < 40 do
+            guard = guard + 1
+            Engine.combatQueue[slot] = nil
+            local did = Engine.EquipItemByID(item, slot, nil, nil, { fromAddon = true })
+            -- EquipItemByID may re-queue this slot when locked; stop this pass
+            -- and let ScheduleDelayedFlush retry so locks can clear.
+            if did == false and Engine.combatQueue[slot] ~= nil then
+                break
+            end
+            slot, item = next(Engine.combatQueue)
+            if Fn.InCombat() then
+                break
+            end
+        end
         Engine.EndEquipPass()
-        if Engine.EquipSet(name) then
-            Fn.Print("Equipped set: " .. name)
+        if next(Engine.combatQueue) then
+            Engine.ScheduleDelayedFlush(0.15)
+        else
+            Fn.ApplyLive()
         end
-        return
+    end)
+    Engine._flushingQueue = false
+    if not ok and Fn.Print then
+        Fn.Print("Flush error: " .. tostring(err))
     end
-    local slot, item = next(Engine.combatQueue)
-    while slot do
-        Engine.combatQueue[slot] = nil
-        Engine.EquipItemByID(item, slot, nil, nil, { fromAddon = true })
-        slot, item = next(Engine.combatQueue)
-        if Fn.InCombat() then
-            break
+end
+
+-- Unequip every gear slot except Shirt (4) and Tabard (19).
+function Engine.UnequipAll()
+    local KEEP = { [4] = true, [19] = true }
+    local toStrip = {}
+    for slot = 1, 19 do
+        if not KEEP[slot] and WornItemID(slot) ~= 0 then
+            toStrip[#toStrip + 1] = slot
         end
+    end
+    if #toStrip == 0 then
+        Fn.Print("Already unequipped (shirt and tabard kept).")
+        if Engine.SetActiveSetName then
+            Engine.SetActiveSetName(nil, { keepOverride = true })
+        end
+        State.isDirty = false
+        State.manualOverride = true
+        Fn.ApplyLive()
+        return true
+    end
+
+    local emptyNeeded = #toStrip
+    local emptyCount = 0
+    if Container then
+        for bag = 0, BagSlotCount() do
+            local okN, n = pcall(Container.GetContainerNumSlots, bag)
+            n = okN and tonumber(n) or 0
+            for slot = 1, n do
+                local ok, id = pcall(Container.GetContainerItemID, bag, slot)
+                if ok and not id then
+                    emptyCount = emptyCount + 1
+                end
+            end
+        end
+    end
+    if emptyCount < emptyNeeded then
+        Fn.Print("Not enough bag space to unequip all (" .. emptyCount .. " free, need " .. emptyNeeded .. ").")
+        return false
+    end
+
+    Engine.BeginEquipPass()
+    local stripped = 0
+    local queued = 0
+    for i = 1, #toStrip do
+        local slot = toStrip[i]
+        if Fn.InCombat() and not Const.COMBAT_SLOTS[slot] then
+            Engine.combatQueue[slot] = 0
+            queued = queued + 1
+        else
+            if Engine.EquipItemByID(0, slot, nil, nil, { fromAddon = true }) then
+                stripped = stripped + 1
+            elseif Fn.InCombat() then
+                Engine.combatQueue[slot] = 0
+                queued = queued + 1
+            end
+        end
+    end
+    if queued > 0 then
+        Engine.StartCombatWatcher()
     end
     Engine.EndEquipPass()
+    if Engine.SetActiveSetName then
+        Engine.SetActiveSetName(nil, { keepOverride = true })
+    else
+        State.activeSetName = nil
+        State.currentSet = nil
+    end
+    State.isDirty = false
+    State.manualOverride = true
     Fn.ApplyLive()
+    if queued > 0 then
+        Fn.Print("Unequipped " .. stripped .. " slot(s); " .. queued .. " queued until combat ends (shirt/tabard kept).")
+    else
+        Fn.Print("Unequipped all gear (shirt and tabard kept).")
+    end
+    return true
 end
 
 function Engine.EquipSet(name)
@@ -1125,69 +1640,58 @@ function Engine.EquipSet(name)
 
     Engine.BeginEquipPass()
 
-    -- C_EquipmentSet.UseEquipmentSet is restricted (#nocombat). In combat we
-    -- only swap Main Hand / Off Hand / Ranged (slots 16–18), then finish the
-    -- full set on PLAYER_REGEN_ENABLED.
-    if Fn.InCombat() then
-        local items = Engine.GetSetItemIDs(name)
-        local weaponSwaps = 0
-        local armorQueued = false
-        for slot, itemID in pairs(items) do
-            local worn = 0
-            if GetInventoryItemID then
-                local okW, w = pcall(GetInventoryItemID, "player", slot)
-                if okW and not Fn.IsSecret(w) then
-                    worn = w or 0
-                end
-            end
-            if worn ~= itemID then
-                if Const.COMBAT_SLOTS[slot] then
-                    -- Weapons may be swapped while locked down.
-                    if Engine.EquipItemByID(itemID, slot, nil, nil, { fromAddon = true }) ~= false then
-                        weaponSwaps = weaponSwaps + 1
-                    end
-                else
-                    -- Armor / jewelry: queue for out-of-combat completion.
-                    Engine.combatQueue[slot] = itemID
-                    armorQueued = true
-                end
+    -- C_EquipmentSet.UseEquipmentSet and cursor equip APIs are #nocombat /
+    -- protected under lockdown (including weapons on Forever). Queue the whole
+    -- set and apply once combat ends — never call Pickup*/PutItemInSlot here.
+    if Fn.InCombat() or (Fn.InLockdown and Fn.InLockdown()) then
+        local plan = Engine.BuildEquipPlan(name)
+        local queued = 0
+        for p = 1, #plan do
+            local entry = plan[p]
+            local slot = entry.slot
+            local itemID = entry.itemID or 0
+            local worn = WornItemID(slot)
+            if (entry.action == "equip" or (entry.action == "empty" and entry.explicitEmpty == true)) and worn ~= itemID then
+                Engine.combatQueue[slot] = itemID
+                queued = queued + 1
             end
         end
-        -- Always re-apply the full set once combat ends so ignored-slot
-        -- state and any failed weapon picks reconcile cleanly.
         Engine.pendingSet = name
         Engine.StartCombatWatcher()
         Engine.SetActiveSetName(name)
         Engine.EndEquipPass()
-        Fn.ApplyLive()
-        if armorQueued then
-            Fn.Print("Weapons swapped; armor queued until combat ends (" .. name .. ").")
-        elseif weaponSwaps > 0 then
-            Fn.Print("Weapons updated in combat (" .. name .. "). Full set will confirm when combat ends.")
-        else
+        -- Soft UI only — never SyncCharacterSlotChecks (secure parents) mid-lockdown.
+        if Fn.ApplyLive then
+            Fn.ApplyLive()
+        end
+        if queued > 0 then
             Fn.Print("Set queued until combat ends: " .. name)
+        else
+            Fn.Print("Already wearing " .. name .. " (will re-check when combat ends).")
         end
         return true
     end
 
     wipe(Engine.combatQueue)
     Engine.pendingSet = nil
-    -- Slot-by-slot from GetSetItemIDs so meta.ignoredSlots are never swapped.
-    local items = Engine.GetSetItemIDs(name)
-    local ignored = Engine.GetIgnoredSlots(name)
-    if next(items) == nil and not (ignored and next(ignored) ~= nil) then
-        local ok, err = pcall(ES.UseEquipmentSet, id)
-        Engine.EndEquipPass()
-        if not ok then
-            Fn.Print("Set could not be equipped: " .. tostring(err))
-            return false
+    -- Always execute strictly slot-by-slot from the verified equip plan so ignored slots
+    -- and missing/deleted items NEVER unequip currently worn gear (never fall back to
+    -- Blizzard's C_EquipmentSet.UseEquipmentSet, which strips slots on empty/missing IDs).
+    local items, ignoredAll = Engine.GetSetItemIDs(name)
+    local plan = Engine.BuildEquipPlan(name, items, ignoredAll)
+    for p = 1, #plan do
+        local entry = plan[p]
+        if entry.action == "equip" then
+            Engine.EquipItemByID(entry.itemID, entry.slot, nil, nil, { fromAddon = true })
+        elseif entry.action == "empty" and entry.explicitEmpty == true then
+            -- Intentionally saved empty (or explicit unequip-all set): unequip only if worn.
+            if WornItemID(entry.slot) ~= 0 then
+                Engine.EquipItemByID(0, entry.slot, nil, nil, { fromAddon = true })
+            end
         end
-    else
-        for slot, itemID in pairs(items) do
-            Engine.EquipItemByID(itemID, slot, nil, nil, { fromAddon = true })
-        end
-        Engine.EndEquipPass()
     end
+    Engine.EndEquipPass()
+    Engine.ReportPlanProblems(name, plan)
     Engine.SetActiveSetName(name)
     Fn.ApplyLive()
     return true
