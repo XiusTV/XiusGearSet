@@ -1,0 +1,4 @@
+package-as: XiusGearSet
+
+required-dependencies:
+  - xius-core

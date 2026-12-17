@@ -946,8 +946,8 @@ local function OnEvent(_, event, ...)
     if event == "ACTIVE_TALENT_GROUP_CHANGED" then
         -- Args are usually (newGroup, oldGroup); prefer the event payload over a lagged API read.
         local curr = ...
-        local n = tonumber(curr)
-        if n and n >= 1 and not Fn.IsSecret(curr) and n ~= EV.lastSpecIndex then
+        local n = not Fn.IsSecret(curr) and tonumber(curr) or nil
+        if n and n >= 1 and n ~= EV.lastSpecIndex then
             EV.lastSpecIndex = n
             Events.EvaluateContext("spec", true)
             return
@@ -987,7 +987,7 @@ local function RegisterAutoEvents()
     EV.frame:RegisterEvent("MIRROR_TIMER_START")
     EV.frame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
     EV.frame:RegisterEvent("PLAYER_TALENT_UPDATE")
-    -- Forever 16001 / Retail: player auras are UNIT_AURA via RegisterUnitEvent.
+    -- Player auras are UNIT_AURA via RegisterUnitEvent.
     -- Never RegisterEvent("UPDATE_AURA") — that Classic Era event does not exist here.
     pcall(EV.frame.RegisterUnitEvent, EV.frame, "UNIT_AURA", "player")
     EV.autoEventsRegistered = true

@@ -1198,10 +1198,10 @@ function Engine.FindEmptyBagSlot()
     end
     for bag = 0, BagSlotCount() do
         local okN, n = pcall(Container.GetContainerNumSlots, bag)
-        n = okN and tonumber(n) or 0
+        n = (okN and not Fn.IsSecret(n) and tonumber(n)) or 0
         for slot = 1, n do
             local ok, id = pcall(Container.GetContainerItemID, bag, slot)
-            if ok and not id then
+            if ok and not Fn.IsSecret(id) and not id then
                 return bag, slot
             end
         end
@@ -1238,23 +1238,36 @@ function Engine.GetSlotItems(invSlot)
     end
     for bag = 0, BagSlotCount() do
         local okN, n = pcall(Container.GetContainerNumSlots, bag)
-        n = okN and tonumber(n) or 0
+        n = (okN and not Fn.IsSecret(n) and tonumber(n)) or 0
         for slot = 1, n do
             local ok, id = pcall(Container.GetContainerItemID, bag, slot)
             if ok and id and not Fn.IsSecret(id) and not seen[id] then
                 local equipLoc, icon, quality
                 if ItemAPI and ItemAPI.GetItemInfoInstant then
-                    local _, _, _, loc, tex = ItemAPI.GetItemInfoInstant(id)
-                    equipLoc, icon = loc, tex
+                    local okI, _, _, _, loc, tex = pcall(ItemAPI.GetItemInfoInstant, id)
+                    if okI then
+                        if not Fn.IsSecret(loc) and type(loc) == "string" then
+                            equipLoc = loc
+                        end
+                        if not Fn.IsSecret(tex) then
+                            icon = tex
+                        end
+                    end
                 end
                 if equipLoc and wanted[equipLoc] then
                     seen[id] = true
                     local name
                     if ItemAPI and ItemAPI.GetItemNameByID then
-                        name = ItemAPI.GetItemNameByID(id)
+                        local okNm, nm = pcall(ItemAPI.GetItemNameByID, id)
+                        if okNm and not Fn.IsSecret(nm) and type(nm) == "string" then
+                            name = nm
+                        end
                     end
                     if ItemAPI and ItemAPI.GetItemQualityByID then
-                        quality = ItemAPI.GetItemQualityByID(id)
+                        local okQ, q = pcall(ItemAPI.GetItemQualityByID, id)
+                        if okQ and not Fn.IsSecret(q) and type(q) == "number" then
+                            quality = q
+                        end
                     end
                     local link
                     if Container.GetContainerItemLink then
@@ -1483,11 +1496,15 @@ function Engine.StartCombatWatcher()
         return
     end
     -- Resurrection can clear lockdown without a regen event on some builds.
+    -- Combat leave is handled via Fn.DeferCombat (CombatGate) above; register
+    -- PLAYER_REGEN_ENABLED here only if DeferCombat is unavailable.
     local f = CreateFrame("Frame")
     Engine._aliveWatcher = f
     f:RegisterEvent("PLAYER_UNGHOST")
     f:RegisterEvent("PLAYER_ALIVE")
-    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    if not Fn.DeferCombat then
+        f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
     f:SetScript("OnEvent", function()
         Engine.ScheduleDelayedFlush(0.1)
     end)
@@ -1576,10 +1593,10 @@ function Engine.UnequipAll()
     if Container then
         for bag = 0, BagSlotCount() do
             local okN, n = pcall(Container.GetContainerNumSlots, bag)
-            n = okN and tonumber(n) or 0
+            n = (okN and not Fn.IsSecret(n) and tonumber(n)) or 0
             for slot = 1, n do
                 local ok, id = pcall(Container.GetContainerItemID, bag, slot)
-                if ok and not id then
+                if ok and not Fn.IsSecret(id) and not id then
                     emptyCount = emptyCount + 1
                 end
             end
@@ -1734,12 +1751,6 @@ function Engine.GetItemCooldownByID(itemID)
             return start or 0, duration or 0, enable or 0
         end
     end
-    if GetItemCooldown then
-        local ok, start, duration, enable = pcall(GetItemCooldown, itemID)
-        if ok and not Fn.IsSecret(start) and not Fn.IsSecret(duration) then
-            return start or 0, duration or 0, enable or 0
-        end
-    end
     return 0, 0, 0
 end
 
@@ -1755,6 +1766,12 @@ end
 -- Tooltip integration via XiusCore TooltipBus (priority 50 = below upgrade line)
 ---------------------------------------------------------------------------
 
+local function WriteSetTooltipLine(tooltip, text)
+    -- Never call SetHyperlink / SetBagItem / C_TooltipInfo here.
+    tooltip:AddLine(" ")
+    tooltip:AddLine("|cffffd100Gear Sets:|r |cffaaaaaa" .. text .. "|r")
+end
+
 local function AppendSetLine(tooltip, itemID)
     if Engine._tooltipBusy then
         return
@@ -1768,21 +1785,18 @@ local function AppendSetLine(tooltip, itemID)
         return
     end
 
+    local text = Engine.SetsContainingItem(itemID)
+    if not text then
+        return
+    end
+
     Engine._tooltipBusy = true
-    pcall(function()
-        local text = Engine.SetsContainingItem(itemID)
-        if not text then
-            return
-        end
-        -- Never call SetHyperlink / SetBagItem / C_TooltipInfo here.
-        tooltip:AddLine(" ")
-        tooltip:AddLine("|cffffd100Gear Sets:|r |cffaaaaaa" .. text .. "|r")
-    end)
+    pcall(WriteSetTooltipLine, tooltip, text)
     Engine._tooltipBusy = false
 end
 
 local function OnItemTooltip(tooltip, data)
-    if Engine._tooltipBusy or not tooltip or not data then
+    if Engine._tooltipBusy or not tooltip or not data or Fn.IsSecret(data) or type(data) ~= "table" then
         return
     end
     local itemID = data.id

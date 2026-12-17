@@ -1,7 +1,7 @@
 --[[
     Xius Gear Set — Core
     Namespace, defaults, per-character DB, slash commands, boot.
-    Forever 16001 / Retail API.
+    Modern / Forever API.
 ]]
 
 local addonName, ns = ...
@@ -34,7 +34,7 @@ local Svc = ns.Svc
 
 Const.ADDON = addonName
 Const.TITLE = "Xius Gear Set"
-Const.VERSION = "1.0.0"
+Const.VERSION = "1.1.0"
 Const.DB_VERSION = 1
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
 Const.GOLD = { 1, 209 / 255, 0 }

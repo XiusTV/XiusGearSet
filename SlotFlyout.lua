@@ -1,7 +1,7 @@
 --[[
     Xius Gear Set — SlotFlyout
     Bottom CharacterFrame set bar + hover slot flyouts (no corner tabs).
-    Forever 16001 / Retail API.
+    Modern / Forever API.
 ]]
 
 local addonName, ns = ...
@@ -161,6 +161,16 @@ local function HideShoppingTooltips()
     if GameTooltip_HideShoppingTooltips and GameTooltip then
         pcall(GameTooltip_HideShoppingTooltips, GameTooltip)
     end
+end
+
+local function HideGameTooltipClean()
+    if not GameTooltip then
+        return
+    end
+    if GameTooltip.ClearAllPoints then
+        pcall(GameTooltip.ClearAllPoints, GameTooltip)
+    end
+    GameTooltip:Hide()
 end
 
 -- Move an already-filled tooltip beside the flyout. SetOwner is NOT called here:
@@ -442,7 +452,7 @@ local function MakeFlyoutButton(parent)
     end)
     b:SetScript("OnLeave", function()
         if GameTooltip then
-            GameTooltip:Hide()
+            HideGameTooltipClean()
         end
         HideShoppingTooltips()
         ScheduleHide()
@@ -1300,7 +1310,7 @@ local function EnsureNewSetDialog()
         end)
         btn:SetScript("OnLeave", function()
             if GameTooltip then
-                GameTooltip:Hide()
+                HideGameTooltipClean()
             end
         end)
         f.slotButtons[info.id] = btn
@@ -1521,7 +1531,8 @@ local function EnsureSlotCheck(slotInfo)
         if SF.isSyncingChecks or SF.isRefreshingStrip then
             return
         end
-        local included = self:GetChecked() and true or false
+        local okC, chk = pcall(self.GetChecked, self)
+        local included = (okC and not Fn.IsSecret(chk) and chk) and true or false
         SF.editIncluded[self.slotId] = included
         local name = (Engine.GetActiveSetName and Engine.GetActiveSetName())
             or (SF.strip and SF.strip.selected)
@@ -1734,7 +1745,7 @@ local function EnsureInlineEditor()
     end)
     iconBtn:SetScript("OnLeave", function()
         if GameTooltip then
-            GameTooltip:Hide()
+            HideGameTooltipClean()
         end
     end)
     f.iconBtn = iconBtn
@@ -1990,7 +2001,7 @@ local function OpenDropMenu()
             end)
             edit:SetScript("OnLeave", function()
                 if GameTooltip then
-                    GameTooltip:Hide()
+                    HideGameTooltipClean()
                 end
             end)
             b.editBtn = edit
@@ -2018,7 +2029,7 @@ local function OpenDropMenu()
             end)
             down:SetScript("OnLeave", function()
                 if GameTooltip then
-                    GameTooltip:Hide()
+                    HideGameTooltipClean()
                 end
             end)
             b.downBtn = down
@@ -2046,7 +2057,7 @@ local function OpenDropMenu()
             end)
             up:SetScript("OnLeave", function()
                 if GameTooltip then
-                    GameTooltip:Hide()
+                    HideGameTooltipClean()
                 end
             end)
             b.upBtn = up
@@ -2101,7 +2112,7 @@ local function OpenDropMenu()
             end)
             b:SetScript("OnLeave", function()
                 if GameTooltip then
-                    GameTooltip:Hide()
+                    HideGameTooltipClean()
                 end
             end)
             menu.buttons[i] = b
@@ -2193,7 +2204,7 @@ local function MakeStripButton(parent, text, tip, onClick, width)
     end)
     b:SetScript("OnLeave", function()
         if GameTooltip then
-            GameTooltip:Hide()
+            HideGameTooltipClean()
         end
     end)
     return b
@@ -2573,14 +2584,36 @@ local function EnsureStrip()
     end
 
     local parent = _G.CharacterFrame or ParentFrame()
-    local template = BackdropTemplateMixin and "BackdropTemplate" or nil
-    local f = CreateFrame("Frame", "XiusGearSetStrip", parent, template)
+    local f = CreateFrame("Frame", "XiusGearSetStrip", parent)
     f:SetHeight(SF.STRIP_H)
     f:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", 0, 2)
     f:SetPoint("TOPRIGHT", parent, "BOTTOMRIGHT", 0, 2)
     f:SetFrameStrata("HIGH")
     f:EnableMouse(true)
-    StyleStripBar(f)
+
+    local bg = f:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    Paint(bg, 0.08, 0.08, 0.09, 0.96)
+    local topEdge = f:CreateTexture(nil, "BORDER")
+    topEdge:SetPoint("TOPLEFT")
+    topEdge:SetPoint("TOPRIGHT")
+    topEdge:SetHeight(1)
+    Paint(topEdge, SF.BRONZE[1], SF.BRONZE[2], SF.BRONZE[3], SF.BRONZE[4])
+    local botEdge = f:CreateTexture(nil, "BORDER")
+    botEdge:SetPoint("BOTTOMLEFT")
+    botEdge:SetPoint("BOTTOMRIGHT")
+    botEdge:SetHeight(1)
+    Paint(botEdge, SF.BRONZE[1], SF.BRONZE[2], SF.BRONZE[3], SF.BRONZE[4])
+    local leftEdge = f:CreateTexture(nil, "BORDER")
+    leftEdge:SetPoint("TOPLEFT")
+    leftEdge:SetPoint("BOTTOMLEFT")
+    leftEdge:SetWidth(1)
+    Paint(leftEdge, SF.BRONZE[1], SF.BRONZE[2], SF.BRONZE[3], SF.BRONZE[4])
+    local rightEdge = f:CreateTexture(nil, "BORDER")
+    rightEdge:SetPoint("TOPRIGHT")
+    rightEdge:SetPoint("BOTTOMRIGHT")
+    rightEdge:SetWidth(1)
+    Paint(rightEdge, SF.BRONZE[1], SF.BRONZE[2], SF.BRONZE[3], SF.BRONZE[4])
 
     -- Generous left inset so "Gear Set:" never clips the DialogBox edge.
     local label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -2717,11 +2750,13 @@ function SF.RefreshStripBody()
         return
     end
 
+    if Fn.InCombat and Fn.InCombat() then
+        return
+    end
     f:SetParent(parent)
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", 0, 2)
     f:SetPoint("TOPRIGHT", parent, "BOTTOMRIGHT", 0, 2)
-    StyleStripBar(f)
 
     -- Prefer explicit activeSetName; never wipe it just because gear was edited.
     local selected = (Engine.GetActiveSetName and Engine.GetActiveSetName())
@@ -2874,6 +2909,9 @@ end
 
 -- Attach hover flyouts + inline inclusion checkmarks once per slot.
 local function HookAllSlots()
+    if Fn.InCombat and Fn.InCombat() then
+        return
+    end
     for i = 1, #Const.SLOTS do
         HookSlot(Const.SLOTS[i])
     end
@@ -2886,6 +2924,8 @@ end
 -- Public aliases so OnShow hooks never resolve a nil global upvalue.
 Fn.HookAllSlots = HookAllSlots
 SlotFlyout.HookAllSlots = HookAllSlots
+
+SF._hookedFrames = SF._hookedFrames or {}
 
 local function HookCharacterSheetVisibility()
     local function RefreshSoon()
@@ -2912,16 +2952,17 @@ local function HookCharacterSheetVisibility()
         end
     end
 
+    local hooked = SF._hookedFrames
     local cf = _G.CharacterFrame
-    if cf and not cf._xgsStripHook then
-        cf._xgsStripHook = true
+    if cf and not hooked[cf] then
+        hooked[cf] = true
         cf:HookScript("OnShow", OnCharacterShow)
         cf:HookScript("OnHide", OnCharacterHide)
     end
 
     local pdf = _G.PaperDollFrame
-    if pdf and not pdf._xgsStripHook then
-        pdf._xgsStripHook = true
+    if pdf and not hooked[pdf] then
+        hooked[pdf] = true
         pdf:HookScript("OnShow", RefreshSoon)
         pdf:HookScript("OnHide", OnCharacterHide)
     end
@@ -2929,8 +2970,8 @@ local function HookCharacterSheetVisibility()
     -- CharacterFrameTab1..N — hide on Reputation / Currency / etc.
     for i = 1, 8 do
         local tab = _G["CharacterFrameTab" .. i]
-        if tab and not tab._xgsStripHook then
-            tab._xgsStripHook = true
+        if tab and not hooked[tab] then
+            hooked[tab] = true
             tab:HookScript("OnClick", RefreshSoon)
         end
     end
@@ -2967,7 +3008,7 @@ function SlotFlyout.OnLogin()
     else
         watcher:RegisterEvent("UNIT_INVENTORY_CHANGED")
     end
-    watcher:SetScript("OnEvent", function(_, event, name)
+    watcher:SetScript("OnEvent", function(self, event, name)
         if event == "ADDON_LOADED" then
             if not Fn.IsSecret(name) and (name == "Blizzard_CharacterUI" or name == "Blizzard_UIPanels_Game") then
                 local hook = SlotFlyout.HookAllSlots or Fn.HookAllSlots
@@ -2976,6 +3017,9 @@ function SlotFlyout.OnLogin()
                 end
                 HookCharacterSheetVisibility()
                 SlotFlyout.RefreshStrip()
+                if _G.CharacterFrame and _G.PaperDollFrame then
+                    self:UnregisterEvent("ADDON_LOADED")
+                end
             end
             return
         end

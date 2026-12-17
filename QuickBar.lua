@@ -1,7 +1,7 @@
 --[[
     Xius Gear Set — QuickBar
     Independently movable / right-click-lockable mini bar (no XiusCore Unlock
-    Frames required). Forever 16001 / Retail API.
+    Frames required). Modern / Forever API.
 ]]
 
 local addonName, ns = ...
@@ -520,6 +520,7 @@ local function ShowFlyoutRowTooltip(row)
     end
     GameTooltip:SetOwner(row, "ANCHOR_NONE")
     GameTooltip:ClearAllPoints()
+    -- Single-point only; ClearAllPoints again on hide so SetDefaultAnchor stays clean.
     GameTooltip:SetPoint("LEFT", f, "RIGHT", 6, 0)
     GameTooltip:ClearLines()
     GameTooltip:AddLine(row.setName, Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
@@ -923,12 +924,16 @@ local function RefreshSetSelector()
 end
 
 -- Quick-swap equipment slots shown beside the single Set Selector.
+QB._quickSlots = QB._quickSlots or {}
+local QUICK_DEFAULTS = { 13, 14, 16, 17 }
+
 local function BuildQuickEquipSlots()
     local db = State.db
-    local slots = {}
     if not db then
-        return { 13, 14, 16, 17 }
+        return QUICK_DEFAULTS
     end
+    local slots = QB._quickSlots
+    wipe(slots)
     -- Legacy master toggle still wins when explicitly false.
     if db.quickBarShowTrinkets == false then
         return slots

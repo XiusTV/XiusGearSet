@@ -421,7 +421,10 @@ local function BuildEvents(api, db)
             local id = list[i]
             local name = tostring(id)
             if C_Item and C_Item.GetItemNameByID then
-                name = C_Item.GetItemNameByID(id) or name
+                local okNm, nm = pcall(C_Item.GetItemNameByID, id)
+                if okNm and not Fn.IsSecret(nm) and type(nm) == "string" and nm ~= "" then
+                    name = nm
+                end
             end
             parts[#parts + 1] = name
         end
@@ -649,10 +652,13 @@ end
 
 local waiter = CreateFrame("Frame")
 waiter:RegisterEvent("ADDON_LOADED")
-waiter:SetScript("OnEvent", function(_, _, name)
+waiter:SetScript("OnEvent", function(self, _, name)
     if name == "XiusCore" or name == addonName then
         if CoreLoaded() then
             Options.Setup()
+            if Options.ready then
+                self:UnregisterEvent("ADDON_LOADED")
+            end
         end
     end
 end)
