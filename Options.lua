@@ -148,7 +148,7 @@ local function BuildGeneral(api, db)
         return db.showItemTooltips ~= false
     end, function(value)
         db.showItemTooltips = value and true or false
-    end, "Appends a gold/grey \"Gear Sets: ...\" line to item tooltips.")
+    end, "Shows a gold/grey \"Gear Sets: ...\" line directly under the item name.")
 
     api:AddSection("Quick Bar")
     api:AddCheckbox("Show floating quick bar", function()
@@ -598,6 +598,9 @@ local function EnsureFallback()
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f:Hide()
     if f.SetBackdrop then
+        if _G.XiusCore and _G.XiusCore.GuardBackdrop then
+            _G.XiusCore:GuardBackdrop(f)
+        end
         f:SetBackdrop({
             bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -635,11 +638,20 @@ function Options.Open(subTab)
         if not Options.ready then
             Options.Setup()
         end
+        local core = _G.XiusCore or _G.XiusUI
+        if core and core.OpenOptions then
+            core:OpenOptions("GearSet", subTab)
+            return
+        end
         local Lib = SettingsLib()
         if Lib and Lib.OpenModule then
             Lib:OpenModule("GearSet", subTab)
             return
         end
+    end
+    if Fn.InCombat and Fn.InCombat() then
+        Fn.Print("Options open after combat.")
+        return
     end
     EnsureFallback():Show()
 end

@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: |cffFFD100Xius|r Gear Set
+## Notes: Gear sets, slot flyouts, event-triggered swaps, and trinket queue. Type /xgear
+## Author: Xius
+## Version: 1.2.0
+## IconTexture: Interface\Icons\INV_Chest_Plate06
+## SavedVariables: XiusGearSetDB
+## LoadSavedVariablesFirst: 1
+## Group: XiusCore
+## X-Part-Of: XiusCore
+## Dependencies: XiusCore
+## DefaultState: enabled
+
+Core.lua
+Engine.lua
+SlotFlyout.lua
+QuickBar.lua
+Events.lua
+Options.lua

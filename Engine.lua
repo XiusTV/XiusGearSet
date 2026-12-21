@@ -19,6 +19,9 @@ local wipe = wipe or function(t)
 end
 local sort = table.sort
 local match = string.match
+local find = string.find
+local gsub = string.gsub
+local lower = string.lower
 local CreateFrame = CreateFrame
 local GetTime = GetTime
 
@@ -1766,10 +1769,214 @@ end
 -- Tooltip integration via XiusCore TooltipBus (priority 50 = below upgrade line)
 ---------------------------------------------------------------------------
 
-local function WriteSetTooltipLine(tooltip, text)
+local function FormatSetLine(text)
+    return "|cffffd100Gear Sets:|r |cffaaaaaa" .. text .. "|r"
+end
+
+local function TooltipName(tooltip)
+    if type(tooltip) ~= "table" or type(tooltip.GetName) ~= "function" then
+        return nil
+    end
+    local ok, name = pcall(tooltip.GetName, tooltip)
+    if ok and type(name) == "string" and name ~= "" and not Fn.IsSecret(name) then
+        return name
+    end
+    return nil
+end
+
+local function TooltipNumLines(tooltip)
+    if type(tooltip) ~= "table" or type(tooltip.NumLines) ~= "function" then
+        return 0
+    end
+    local ok, n = pcall(tooltip.NumLines, tooltip)
+    if ok and type(n) == "number" and not Fn.IsSecret(n) then
+        return n
+    end
+    return 0
+end
+
+local function TooltipSideLine(tooltip, side, index)
+    local getter = (side == "Right") and tooltip.GetRightLine or tooltip.GetLeftLine
+    if type(getter) == "function" then
+        local ok, line = pcall(getter, tooltip, index)
+        if ok and type(line) == "table" and not Fn.IsSecret(line) then
+            return line
+        end
+    end
+    local name = TooltipName(tooltip)
+    if name then
+        local line = _G[name .. "Text" .. side .. index]
+        if type(line) == "table" and not Fn.IsSecret(line) then
+            return line
+        end
+    end
+    return nil
+end
+
+local function FontStringText(fs)
+    if type(fs) ~= "table" or type(fs.GetText) ~= "function" then
+        return nil
+    end
+    local ok, text = pcall(fs.GetText, fs)
+    if not ok or Fn.IsSecret(text) then
+        return nil
+    end
+    if type(text) ~= "string" then
+        return ""
+    end
+    return text
+end
+
+local function FontStringColor(fs)
+    if type(fs) ~= "table" or type(fs.GetTextColor) ~= "function" then
+        return 1, 1, 1
+    end
+    local ok, r, g, b = pcall(fs.GetTextColor, fs)
+    if ok and not Fn.IsSecret(r) and not Fn.IsSecret(g) and not Fn.IsSecret(b) then
+        return r or 1, g or 1, b or 1
+    end
+    return 1, 1, 1
+end
+
+local function StripTooltipColors(text)
+    if type(text) ~= "string" then
+        return ""
+    end
+    text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
+    text = gsub(text, "|r", "")
+    return text
+end
+
+local function IsSetMembershipLine(text)
+    local plain = lower(StripTooltipColors(text or ""))
+    if find(plain, "^equipment sets:", 1) or find(plain, "^gear sets:", 1) then
+        return true
+    end
+    return false
+end
+
+local function ReadTooltipLine(tooltip, index)
+    local left = TooltipSideLine(tooltip, "Left", index)
+    local right = TooltipSideLine(tooltip, "Right", index)
+    local lr, lg, lb = FontStringColor(left)
+    local rr, rg, rb = FontStringColor(right)
+    return {
+        left = left,
+        right = right,
+        leftText = FontStringText(left),
+        rightText = FontStringText(right),
+        lr = lr,
+        lg = lg,
+        lb = lb,
+        rr = rr,
+        rg = rg,
+        rb = rb,
+    }
+end
+
+local function WriteTooltipLine(info, leftText, rightText, lr, lg, lb, rr, rg, rb)
+    if info.left then
+        if type(info.left.SetText) == "function" then
+            pcall(info.left.SetText, info.left, leftText or "")
+        end
+        if type(info.left.SetTextColor) == "function" then
+            pcall(info.left.SetTextColor, info.left, lr or 1, lg or 1, lb or 1)
+        end
+        if type(info.left.SetWidth) == "function" then
+            pcall(info.left.SetWidth, info.left, 0)
+        end
+        if type(info.left.Show) == "function" then
+            pcall(info.left.Show, info.left)
+        end
+    end
+    if info.right then
+        if type(info.right.SetText) == "function" then
+            pcall(info.right.SetText, info.right, rightText or "")
+        end
+        if rightText and rightText ~= "" and type(info.right.SetTextColor) == "function" then
+            pcall(info.right.SetTextColor, info.right, rr or 1, rg or 1, rb or 1)
+        end
+        if type(info.right.Show) == "function" then
+            pcall(info.right.Show, info.right)
+        end
+    end
+end
+
+local function CopyTooltipLine(tooltip, fromIndex, toIndex)
+    local src = ReadTooltipLine(tooltip, fromIndex)
+    if src.left and src.leftText == nil then
+        return false
+    end
+    local dst = ReadTooltipLine(tooltip, toIndex)
+    WriteTooltipLine(dst, src.leftText, src.rightText, src.lr, src.lg, src.lb, src.rr, src.rg, src.rb)
+    return true
+end
+
+local function MoveTooltipLine(tooltip, fromIndex, toIndex)
+    if fromIndex == toIndex then
+        return true
+    end
+    if fromIndex < toIndex or toIndex < 1 then
+        return false
+    end
+    local saved = ReadTooltipLine(tooltip, fromIndex)
+    if saved.leftText == nil then
+        return false
+    end
+    for i = fromIndex, toIndex + 1, -1 do
+        if not CopyTooltipLine(tooltip, i - 1, i) then
+            return false
+        end
+    end
+    local dest = ReadTooltipLine(tooltip, toIndex)
+    WriteTooltipLine(dest, saved.leftText, saved.rightText, saved.lr, saved.lg, saved.lb, saved.rr, saved.rg, saved.rb)
+    return true
+end
+
+local function FindSetMembershipLine(tooltip)
+    local n = TooltipNumLines(tooltip)
+    for i = 1, n do
+        local left = TooltipSideLine(tooltip, "Left", i)
+        local text = FontStringText(left)
+        if text and IsSetMembershipLine(text) then
+            return i
+        end
+    end
+    return nil
+end
+
+local function PlaceSetLineUnderName(tooltip, formatted)
     -- Never call SetHyperlink / SetBagItem / C_TooltipInfo here.
-    tooltip:AddLine(" ")
-    tooltip:AddLine("|cffffd100Gear Sets:|r |cffaaaaaa" .. text .. "|r")
+    local nameLine = ReadTooltipLine(tooltip, 1)
+    if nameLine.left and nameLine.leftText == nil then
+        tooltip:AddLine(formatted)
+        return
+    end
+
+    local existing = FindSetMembershipLine(tooltip)
+    if existing and existing ~= 2 then
+        if not MoveTooltipLine(tooltip, existing, 2) then
+            tooltip:AddLine(formatted)
+            return
+        end
+    elseif not existing then
+        tooltip:AddLine(formatted)
+        local n = TooltipNumLines(tooltip)
+        if n >= 2 and not MoveTooltipLine(tooltip, n, 2) then
+            return
+        end
+    end
+
+    local dest = ReadTooltipLine(tooltip, 2)
+    WriteTooltipLine(dest, formatted, "", 1, 1, 1)
+
+    if type(tooltip.Show) == "function" then
+        pcall(tooltip.Show, tooltip)
+    end
+end
+
+local function WriteSetTooltipLine(tooltip, text)
+    PlaceSetLineUnderName(tooltip, FormatSetLine(text))
 end
 
 local function AppendSetLine(tooltip, itemID)

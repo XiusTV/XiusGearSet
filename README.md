@@ -17,7 +17,7 @@ Settings live inside **Xius Core**. Open them with `/xgear` or from the `/xius` 
 - **Manual override protection** — Manual gear changes pause automation until the next real state change
 - **Trinket auto-queue** — Out of combat, swaps in the next ready queued trinket when the equipped one goes on cooldown
 - **Floating quick bar** — Optional movable HUD with set selector plus Trinket/Weapon quick-swap buttons
-- **Tooltip labels** — Shows which saved sets an item belongs to
+- **Tooltip labels** — Shows which saved sets an item belongs to, directly under the item name
 - **Combat-safe queuing** — Weapons can swap in combat; armor and jewelry apply when combat ends
 
 ## Slash Commands
@@ -43,7 +43,7 @@ Built for **WoW Forever**.
 ## More from Xius
 
 - **[Xius Core](https://www.curseforge.com/wow/addons/xius-core):** Central configuration hub and QoL suite.
-- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with GearScore, class borders, and docked bars.
+- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with Gear Rating, class borders, and docked bars.
 - **[Xius Threat Meter](https://www.curseforge.com/wow/addons/xius-threat-meter):** Lightweight aggro tracking.
 - **[Xius XP & Rep Tracker](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker):** Session progress monitoring.
 - **[Xius Marks Bar](https://www.curseforge.com/wow/addons/xius-marks-bar):** Compact raid marking.

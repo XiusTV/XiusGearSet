@@ -34,7 +34,7 @@ local Svc = ns.Svc
 
 Const.ADDON = addonName
 Const.TITLE = "Xius Gear Set"
-Const.VERSION = "1.1.0"
+Const.VERSION = "1.2.0"
 Const.DB_VERSION = 1
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
 Const.GOLD = { 1, 209 / 255, 0 }
