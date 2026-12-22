@@ -3026,6 +3026,10 @@ function SlotFlyout.OnLogin()
         if State.db and State.db.enabled == false then
             return
         end
+        if (event == "BAG_UPDATE_DELAYED" or event == "UNIT_INVENTORY_CHANGED")
+            and not (_G.CharacterFrame and _G.CharacterFrame.IsShown and _G.CharacterFrame:IsShown()) then
+            return
+        end
         if event == "UNIT_INVENTORY_CHANGED" and name ~= nil and (Fn.IsSecret(name) or name ~= "player") then
             return
         end

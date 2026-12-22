@@ -1384,8 +1384,10 @@ function Engine.EquipItemByID(itemID, invSlot, fromBag, fromSlot, opts)
     -- Two-hander: clear off-hand first when needed.
     local equipLoc
     if ItemAPI and ItemAPI.GetItemInfoInstant then
-        local _, _, _, loc = ItemAPI.GetItemInfoInstant(itemID)
-        equipLoc = loc
+        local okLoc, _, _, _, loc = pcall(ItemAPI.GetItemInfoInstant, itemID)
+        if okLoc and loc and not Fn.IsSecret(loc) then
+            equipLoc = loc
+        end
     end
     if equipLoc == "INVTYPE_2HWEAPON" and GetInventoryItemID then
         local okOH, ohID = pcall(GetInventoryItemID, "player", 17)
@@ -1463,20 +1465,25 @@ function Engine.ScheduleDelayedFlush(delay)
         C_Timer.After(delay, run)
         return
     end
-    if not Engine._flushTicker then
-        local f = CreateFrame("Frame")
+    local f = Engine._flushTicker
+    if not f then
+        f = CreateFrame("Frame")
         Engine._flushTicker = f
-        f.elapsed = 0
-        f:SetScript("OnUpdate", function(self, elapsed)
-            self.elapsed = (self.elapsed or 0) + (elapsed or 0)
-            if self.elapsed < delay then
-                return
-            end
-            self:SetScript("OnUpdate", nil)
-            self.elapsed = 0
-            run()
-        end)
     end
+    f.elapsed = 0
+    f.delay = delay
+    f.run = run
+    f:SetScript("OnUpdate", function(self, elapsed)
+        self.elapsed = (self.elapsed or 0) + (elapsed or 0)
+        if self.elapsed < (self.delay or 0.1) then
+            return
+        end
+        self:SetScript("OnUpdate", nil)
+        self.elapsed = 0
+        if self.run then
+            self.run()
+        end
+    end)
 end
 
 function Engine.StartCombatWatcher()

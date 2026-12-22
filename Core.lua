@@ -222,6 +222,7 @@ function Fn.Spec()
     return Fn.EnsureService("spec", "SpecTracker")
 end
 
+---@secret-guard value is-secret
 function Fn.IsSecret(value)
     local secrets = Fn.Secrets()
     if secrets and secrets.IsSecret then
@@ -354,19 +355,19 @@ function Fn.CharKey()
     local name, realm
     if UnitFullName then
         local ok, n, r = pcall(UnitFullName, "player")
-        if ok and not Fn.IsSecret(n) and not Fn.IsSecret(r) then
+        if ok and canaccessvalue(n) and canaccessvalue(r) then
             name, realm = n, r
         end
     end
     if not name and UnitName then
         local ok, n = pcall(UnitName, "player")
-        if ok and not Fn.IsSecret(n) then
+        if ok and canaccessvalue(n) then
             name = n
         end
     end
     if not realm and GetRealmName then
         local ok, r = pcall(GetRealmName)
-        if ok and not Fn.IsSecret(r) then
+        if ok and canaccessvalue(r) then
             realm = r
         end
     end
@@ -455,6 +456,9 @@ local function InitDB()
     local root = XiusGearSetDB
     root.chars = root.chars or {}
     local key = Fn.CharKey()
+    if not canaccessvalue(key) then
+        key = "Unknown-Realm"
+    end
     State.charKey = key
     if type(root.chars[key]) ~= "table" then
         root.chars[key] = {}
