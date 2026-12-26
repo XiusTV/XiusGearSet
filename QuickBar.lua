@@ -72,11 +72,40 @@ local function NotifyOptions()
     end
 end
 
+function QB.SmartTooltipAnchor(owner)
+    local target = owner or QB.bar
+    local cy
+    if target and target.GetCenter then
+        local _, y = target:GetCenter()
+        cy = Fn.SafeNum(y)
+    end
+    local uiH = Fn.SafeNum(UIParent and UIParent.GetHeight and UIParent:GetHeight())
+    if cy and uiH and cy >= (uiH * 0.5) then
+        return "ANCHOR_BOTTOM"
+    end
+    return "ANCHOR_TOP"
+end
+
+function QB.AnchorRowTooltip(row, flyout)
+    if not GameTooltip or not row or not flyout then
+        return
+    end
+    GameTooltip:SetOwner(row, "ANCHOR_NONE")
+    GameTooltip:ClearAllPoints()
+    local flyRight = Fn.SafeNum(flyout.GetRight and flyout:GetRight())
+    local uiRight = Fn.SafeNum(UIParent and UIParent.GetRight and UIParent:GetRight())
+    if flyRight and uiRight and (uiRight - flyRight) < 220 then
+        GameTooltip:SetPoint("RIGHT", flyout, "LEFT", -6, 0)
+    else
+        GameTooltip:SetPoint("LEFT", flyout, "RIGHT", 6, 0)
+    end
+end
+
 local function ShowBarTooltip(owner)
     if not GameTooltip then
         return
     end
-    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+    GameTooltip:SetOwner(owner, QB.SmartTooltipAnchor(owner))
     GameTooltip:AddLine("Xius Gear", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
     if QuickBar.IsLocked() then
         GameTooltip:AddLine("Status: |cffffd100Locked|r", 0.75, 0.75, 0.78)
@@ -110,12 +139,19 @@ local function UpdateLockVisual()
             ShowBarTooltip(btn)
         end
     end
-    -- Softer gold border while unlocked so drag affordance is clear.
+    -- Theme-driven border (class-colored in Blizzard Modern, gold/bronze in Blizzard Classic); softer alpha while unlocked.
     if bar.SetBackdropBorderColor then
+        local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+        local cr, cg, cb = 0.86, 0.72, 0.34
+        if lib and lib.GetThemeAccent then
+            cr, cg, cb = lib:GetThemeAccent()
+        elseif _G.XiusUI and _G.XiusUI.Media and _G.XiusUI.Media.GetClassColor then
+            cr, cg, cb = _G.XiusUI.Media:GetClassColor(cr, cg, cb)
+        end
         if locked then
-            bar:SetBackdropBorderColor(0.55, 0.45, 0.30, 1)
+            bar:SetBackdropBorderColor(cr, cg, cb, 0.92)
         else
-            bar:SetBackdropBorderColor(0.45, 0.38, 0.26, 0.75)
+            bar:SetBackdropBorderColor(cr, cg, cb, 0.55)
         end
     end
     if bar.title then
@@ -188,15 +224,24 @@ end
 
 local function StyleBar(frame)
     if frame.SetBackdrop then
+        local lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+        if lib and lib.ApplyFrameTheme then
+            lib:ApplyFrameTheme(frame, "compact")
+            return
+        end
         frame:SetBackdrop({
             bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
             edgeSize = 12,
             insets = { left = 3, right = 3, top = 3, bottom = 3 },
         })
-        -- Charcoal fill + muted bronze edge (never solid yellow / WHITE8X8 gold).
-        frame:SetBackdropColor(0.10, 0.09, 0.08, 0.95)
-        frame:SetBackdropBorderColor(0.55, 0.45, 0.30, 1)
+        -- Dark translucent fill + class-colored edge (bronze/gold fallback).
+        local cr, cg, cb = 0.72, 0.58, 0.28
+        if _G.XiusUI and _G.XiusUI.Media and _G.XiusUI.Media.GetClassColor then
+            cr, cg, cb = _G.XiusUI.Media:GetClassColor(cr, cg, cb)
+        end
+        frame:SetBackdropColor(0.07, 0.06, 0.06, 0.84)
+        frame:SetBackdropBorderColor(cr, cg, cb, 0.92)
         return
     end
     local bg = frame:CreateTexture(nil, "BACKGROUND")
@@ -492,14 +537,17 @@ local function HideSelectorTooltip()
     end
 end
 
--- Tooltip for the Set Selector button. Sits on the side opposite the flyout so
--- it never covers the open set list.
+-- Tooltip for the Set Selector button. Only shown while the set flyout is closed
+-- so it never covers the open set list.
 local function ShowSelectorTooltip(sel)
     if not GameTooltip or not sel then
         return
     end
-    local anchorSide = (QB.flyoutOpensUp ~= false) and "ANCHOR_BOTTOM" or "ANCHOR_TOP"
-    GameTooltip:SetOwner(sel, anchorSide)
+    if QB.setFlyout and QB.setFlyout:IsShown() then
+        GameTooltip:Hide()
+        return
+    end
+    GameTooltip:SetOwner(sel, QB.SmartTooltipAnchor(sel))
     GameTooltip:ClearLines()
     GameTooltip:AddLine("Set Selector", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
     local name = sel.setName
@@ -518,10 +566,7 @@ local function ShowFlyoutRowTooltip(row)
     if not GameTooltip or not row or not row.setName or not f then
         return
     end
-    GameTooltip:SetOwner(row, "ANCHOR_NONE")
-    GameTooltip:ClearAllPoints()
-    -- Single-point only; ClearAllPoints again on hide so SetDefaultAnchor stays clean.
-    GameTooltip:SetPoint("LEFT", f, "RIGHT", 6, 0)
+    QB.AnchorRowTooltip(row, f)
     GameTooltip:ClearLines()
     GameTooltip:AddLine(row.setName, Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
     GameTooltip:AddLine("Left-Click to equip", 0.7, 0.7, 0.72)
@@ -549,6 +594,19 @@ local function HideSetFlyout()
     SetSelectorArrowDir(QB.flyoutOpensUp ~= false)
 end
 
+local function HideSpecFlyout()
+    if QB.specFlyout then
+        QB.specFlyout:Hide()
+    end
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
+    local sb = QB.specButton
+    if sb and sb.arrow and sb.arrow.SetRotation then
+        sb.arrow:SetRotation((QB.specFlyoutOpensUp ~= false) and math.pi or 0)
+    end
+end
+
 local function EnsureSetFlyout()
     if QB.setFlyout then
         return QB.setFlyout
@@ -567,8 +625,12 @@ local function EnsureSetFlyout()
             edgeSize = 12,
             insets = { left = 3, right = 3, top = 3, bottom = 3 },
         })
-        f:SetBackdropColor(0.07, 0.06, 0.06, 1)
-        f:SetBackdropBorderColor(0.55, 0.45, 0.30, 1)
+        local cr, cg, cb = 0.72, 0.58, 0.28
+        if _G.XiusUI and _G.XiusUI.Media and _G.XiusUI.Media.GetClassColor then
+            cr, cg, cb = _G.XiusUI.Media:GetClassColor(cr, cg, cb)
+        end
+        f:SetBackdropColor(0.07, 0.06, 0.06, 0.84)
+        f:SetBackdropBorderColor(cr, cg, cb, 0.92)
     end
     local Lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
     if Lib and Lib.ApplyDarkBackdrop then
@@ -603,6 +665,7 @@ local function OpenSetFlyout()
     if not sel then
         return
     end
+    HideSpecFlyout()
     -- Flyout owns the screen — never let the selector tooltip cover rows.
     HideSelectorTooltip()
     local f = EnsureSetFlyout()
@@ -834,12 +897,8 @@ local function OpenSetFlyout()
     f:Show()
     f:Raise()
     SetSelectorArrowDir(opensUp)
-    -- Explicitly (re)show the selector tooltip once the flyout is open; it is
-    -- anchored on the opposite side so it never covers the set rows.
-    ShowSelectorTooltip(sel)
-    if GameTooltip then
-        GameTooltip:Show()
-    end
+    -- Keep button tooltip hidden while the flyout list is open so it never overlaps rows.
+    HideSelectorTooltip()
 end
 
 local function ToggleSetFlyout()
@@ -872,16 +931,14 @@ local function RefreshSetSelector()
         end)
         b:SetScript("OnEnter", function(self)
             OpenSetFlyout()
-            ShowSelectorTooltip(self)
-            if GameTooltip then
-                GameTooltip:Show()
+            if not (QB.setFlyout and QB.setFlyout:IsShown()) then
+                ShowSelectorTooltip(self)
             end
         end)
         b:SetScript("OnLeave", function(self)
             if self:IsMouseOver() then
-                ShowSelectorTooltip(self)
-                if GameTooltip then
-                    GameTooltip:Show()
+                if not (QB.setFlyout and QB.setFlyout:IsShown()) then
+                    ShowSelectorTooltip(self)
                 end
                 return
             end
@@ -1122,6 +1179,587 @@ local function RefreshTrinketButtons()
 end
 
 ---------------------------------------------------------------------------
+-- Dual Spec Switcher button, hover flyout, and quick name/icon editor
+---------------------------------------------------------------------------
+
+function QB.ShowSpecButtonTooltip(btn)
+    if not GameTooltip or not btn then
+        return
+    end
+    if QB.specFlyout and QB.specFlyout:IsShown() then
+        GameTooltip:Hide()
+        return
+    end
+    local active = Fn.GetActiveTalentGroup()
+    local cfg = Fn.GetSpecConfig(active)
+    GameTooltip:SetOwner(btn, QB.SmartTooltipAnchor(btn))
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine("Dual Spec Switcher", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    GameTooltip:AddLine("Active: |cffffffff" .. cfg.name .. "|r", 0.75, 0.75, 0.78)
+    GameTooltip:AddLine("Hover / Left-Click: switch specialization", 0.7, 0.7, 0.72)
+    GameTooltip:AddLine("Right-Click: edit spec name & icon", 0.7, 0.7, 0.72)
+    GameTooltip:Show()
+end
+
+function QB.RefreshSpecIconGrid()
+    local f = QB.specEditor
+    if not f or not f.scrollFrame then
+        return
+    end
+    local icons = f.iconList or {}
+    local cols = f.gridCols or 8
+    local visRows = f.gridRows or 5
+    local rowH = (f.tileSize or 32) + (f.tileGap or 4)
+    local totalRows = math.ceil(#icons / cols)
+    if FauxScrollFrame_Update then
+        FauxScrollFrame_Update(f.scrollFrame, totalRows, visRows, rowH)
+    end
+    local offset = (FauxScrollFrame_GetOffset and FauxScrollFrame_GetOffset(f.scrollFrame)) or 0
+    local selectedKey = f.selectedIconKey or ""
+    local buttons = f.iconButtons
+    for i = 1, #buttons do
+        local idx = offset * cols + i
+        local ib = buttons[i]
+        if idx <= #icons then
+            local tex = icons[idx]
+            local key = tostring(tex)
+            ib.iconVal = tex
+            ib.iconKey = key
+            ib.icon:SetTexture(tex)
+            if selectedKey ~= "" and selectedKey == key then
+                ib.glow:Show()
+                ib.border:Hide()
+            else
+                ib.glow:Hide()
+                ib.border:Show()
+            end
+            ib:Show()
+        else
+            ib.iconVal = nil
+            ib.iconKey = nil
+            ib:Hide()
+        end
+    end
+end
+
+function QB.RebuildSpecIconList(resetScroll)
+    local f = QB.specEditor
+    if not f then
+        return
+    end
+    local q = f.searchBox and f.searchBox:GetText() or ""
+    local icons = Fn.BuildSpecIconPool(q)
+    f.iconList = icons
+    if f.countLabel then
+        if q ~= "" then
+            f.countLabel:SetText(tostring(#icons) .. " matching")
+        else
+            f.countLabel:SetText(tostring(#icons) .. " icons")
+        end
+    end
+    if resetScroll and f.scrollFrame and FauxScrollFrame_SetOffset then
+        FauxScrollFrame_SetOffset(f.scrollFrame, 0)
+        local sb = _G[f.scrollFrame:GetName() .. "ScrollBar"]
+        if sb and sb.SetValue then
+            sb:SetValue(0)
+        end
+    end
+    QB.RefreshSpecIconGrid()
+end
+
+function QB.EnsureSpecEditor()
+    if QB.specEditor then
+        return QB.specEditor
+    end
+    local r, g, b = Fn.GetClassAccent()
+    local template = BackdropTemplateMixin and "BackdropTemplate" or nil
+    local f = CreateFrame("Frame", "XiusGearSetSpecEditor", UIParent, template)
+    f:SetSize(344, 396)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 24)
+    f:SetFrameStrata("DIALOG")
+    f:SetFrameLevel(240)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:Hide()
+    if f.SetBackdrop then
+        f:SetBackdrop({
+            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        f:SetBackdropColor(0.07, 0.06, 0.06, 0.84)
+        f:SetBackdropBorderColor(r, g, b, 0.95)
+    end
+    local Lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if Lib and Lib.ApplyDarkBackdrop then
+        pcall(Lib.ApplyDarkBackdrop, Lib, f, true)
+        if f.SetBackdropColor then
+            f:SetBackdropColor(0.07, 0.06, 0.06, 0.84)
+        end
+        if f.SetBackdropBorderColor then
+            f:SetBackdropBorderColor(r, g, b, 0.95)
+        end
+    end
+
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", 16, -12)
+    title:SetTextColor(Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+    f.title = title
+
+    local previewFrame = MakeIconButton(f, 28)
+    previewFrame:EnableMouse(false)
+    previewFrame:SetPoint("TOPRIGHT", -16, -10)
+    Paint(previewFrame.glow, r, g, b, 0.95)
+    previewFrame.glow:Show()
+    previewFrame.border:Hide()
+    f.preview = previewFrame.icon
+
+    local nameLbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    nameLbl:SetPoint("TOPLEFT", 16, -40)
+    nameLbl:SetText("Custom Name (blank = default)")
+
+    local nameBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    nameBox:SetSize(308, 22)
+    nameBox:SetPoint("TOPLEFT", 18, -56)
+    nameBox:SetAutoFocus(false)
+    nameBox:SetMaxLetters(32)
+    nameBox:SetScript("OnEscapePressed", function() f:Hide() end)
+    f.nameBox = nameBox
+
+    local iconLbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    iconLbl:SetPoint("TOPLEFT", 16, -84)
+    iconLbl:SetText("Icon (Texture path, FileDataID, or Spell ID)")
+
+    local iconBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    iconBox:SetSize(308, 22)
+    iconBox:SetPoint("TOPLEFT", 18, -100)
+    iconBox:SetAutoFocus(false)
+    iconBox:SetMaxLetters(128)
+    iconBox:SetScript("OnEscapePressed", function() f:Hide() end)
+    iconBox:SetScript("OnTextChanged", function(self)
+        local raw = self:GetText()
+        local tex = Fn.ResolveSpecIcon(raw) or Fn.GetDefaultSpecIcon(f.specIndex or 1)
+        f.preview:SetTexture(tex or Const.QUESTION)
+        f.selectedIconKey = tex and tostring(tex) or ""
+        if f.scrollFrame then
+            QB.RefreshSpecIconGrid()
+        end
+    end)
+    f.iconBox = iconBox
+
+    local searchLbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    searchLbl:SetPoint("TOPLEFT", 16, -128)
+    searchLbl:SetText("Search Icons")
+
+    local countLabel = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    countLabel:SetPoint("TOPRIGHT", -16, -128)
+    f.countLabel = countLabel
+
+    local searchBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    searchBox:SetSize(308, 22)
+    searchBox:SetPoint("TOPLEFT", 18, -144)
+    searchBox:SetAutoFocus(false)
+    searchBox:SetMaxLetters(64)
+    searchBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    searchBox:SetScript("OnTextChanged", function()
+        QB.RebuildSpecIconList(true)
+    end)
+    f.searchBox = searchBox
+
+    -- Scrollable virtualized icon grid (8 cols x 5 rows = 40 pooled tiles)
+    local cols, visRows, sz, gap = 8, 5, 32, 4
+    f.gridCols, f.gridRows, f.tileSize, f.tileGap = cols, visRows, sz, gap
+    local gridW = cols * (sz + gap) - gap
+    local gridH = visRows * (sz + gap) - gap
+
+    local scroll = CreateFrame("ScrollFrame", "XiusGearSetSpecIconScroll", f, "FauxScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 16, -174)
+    scroll:SetSize(gridW, gridH)
+    scroll:SetScript("OnVerticalScroll", function(self, offset)
+        if FauxScrollFrame_OnVerticalScroll then
+            FauxScrollFrame_OnVerticalScroll(self, offset, sz + gap, QB.RefreshSpecIconGrid)
+        end
+    end)
+    f.scrollFrame = scroll
+
+    f.iconButtons = {}
+    for row = 0, visRows - 1 do
+        for col = 0, cols - 1 do
+            local ib = MakeIconButton(f, sz)
+            ib:SetPoint("TOPLEFT", scroll, "TOPLEFT", col * (sz + gap), -row * (sz + gap))
+            ib:SetFrameLevel((scroll:GetFrameLevel() or 1) + 2)
+            Paint(ib.glow, r, g, b, 1)
+            local hl = ib:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+            hl:SetBlendMode("ADD")
+            ib:SetScript("OnClick", function(self)
+                if self.iconVal ~= nil then
+                    f.selectedIconKey = self.iconKey or tostring(self.iconVal)
+                    f.iconBox:SetText(tostring(self.iconVal))
+                    f.preview:SetTexture(self.iconVal)
+                    QB.RefreshSpecIconGrid()
+                end
+            end)
+            f.iconButtons[#f.iconButtons + 1] = ib
+        end
+    end
+
+    local resetBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    resetBtn:SetSize(80, 22)
+    resetBtn:SetPoint("BOTTOMLEFT", 16, 12)
+    resetBtn:SetText("Reset")
+    resetBtn:SetScript("OnClick", function()
+        local idx = f.specIndex or 1
+        Fn.ResetSpecConfig(idx)
+        local cfg = Fn.GetSpecConfig(idx)
+        f.nameBox:SetText("")
+        f.iconBox:SetText("")
+        f.selectedIconKey = cfg.icon and tostring(cfg.icon) or ""
+        f.preview:SetTexture(cfg.icon)
+        QB.RefreshSpecIconGrid()
+        NotifyOptions()
+    end)
+
+    local cancelBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    cancelBtn:SetSize(72, 22)
+    cancelBtn:SetPoint("BOTTOMRIGHT", -16, 12)
+    cancelBtn:SetText("Cancel")
+    cancelBtn:SetScript("OnClick", function() f:Hide() end)
+
+    local saveBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    saveBtn:SetSize(72, 22)
+    saveBtn:SetPoint("RIGHT", cancelBtn, "LEFT", -8, 0)
+    saveBtn:SetText("Save")
+    saveBtn:SetScript("OnClick", function()
+        local idx = f.specIndex or 1
+        Fn.SetSpecConfig(idx, f.nameBox:GetText(), f.iconBox:GetText())
+        f:Hide()
+        NotifyOptions()
+    end)
+
+    nameBox:SetScript("OnEnterPressed", function() saveBtn:Click() end)
+    iconBox:SetScript("OnEnterPressed", function() saveBtn:Click() end)
+
+    if UISpecialFrames then
+        UISpecialFrames[#UISpecialFrames + 1] = "XiusGearSetSpecEditor"
+    end
+    QB.specEditor = f
+    return f
+end
+
+function QuickBar.OpenSpecEditor(groupIndex)
+    HideSpecFlyout()
+    HideSetFlyout()
+    local idx = (groupIndex == 2) and 2 or 1
+    local f = QB.EnsureSpecEditor()
+    f.specIndex = idx
+    local cfg = Fn.GetSpecConfig(idx)
+    f.title:SetText(idx == 2 and "Edit Secondary Spec" or "Edit Primary Spec")
+    f.selectedIconKey = cfg.icon and tostring(cfg.icon) or ""
+    f.nameBox:SetText(cfg.customName or "")
+    f.iconBox:SetText(cfg.customIcon and tostring(cfg.customIcon) or "")
+    f.preview:SetTexture(cfg.icon or Const.QUESTION)
+    if f.searchBox then
+        f.searchBox:SetText("")
+    end
+    QB.RebuildSpecIconList(true)
+    f:Show()
+    f:Raise()
+    f.nameBox:SetFocus()
+end
+
+function QB.EnsureSpecFlyout()
+    if QB.specFlyout then
+        return QB.specFlyout
+    end
+    local r, g, b = Fn.GetClassAccent()
+    local template = BackdropTemplateMixin and "BackdropTemplate" or nil
+    local f = CreateFrame("Frame", "XiusGearSetQuickSpecFlyout", UIParent, template)
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
+    f:SetFrameLevel(210)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    f:Hide()
+    f.rows = {}
+    if f.SetBackdrop then
+        f:SetBackdrop({
+            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            edgeSize = 12,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        f:SetBackdropColor(0.07, 0.06, 0.06, 0.85)
+        f:SetBackdropBorderColor(r, g, b, 0.95)
+    end
+    f:SetScript("OnLeave", function(self)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.15, function()
+                if not self:IsShown() or self:IsMouseOver() then
+                    return
+                end
+                local sb = QB.specButton
+                if sb and sb.IsMouseOver and sb:IsMouseOver() then
+                    return
+                end
+                HideSpecFlyout()
+            end)
+        end
+    end)
+    QB.specFlyout = f
+    return f
+end
+
+function QB.OpenSpecFlyout()
+    local sb = QB.specButton
+    if not sb or not sb:IsShown() then
+        return
+    end
+    HideSetFlyout()
+    local f = QB.EnsureSpecFlyout()
+    local r, g, b = Fn.GetClassAccent()
+    local active = Fn.GetActiveTalentGroup()
+    local rowH = 24
+    local width = 200
+    for i = 1, 2 do
+        local row = f.rows[i]
+        if not row then
+            row = CreateFrame("Button", nil, f)
+            row:SetHeight(rowH)
+            row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+            local accent = row:CreateTexture(nil, "BACKGROUND")
+            accent:SetWidth(2)
+            accent:SetPoint("TOPLEFT", 0, 0)
+            accent:SetPoint("BOTTOMLEFT", 0, 0)
+            Paint(accent, r, g, b, 1)
+            accent:Hide()
+            row.accent = accent
+            local activeBg = row:CreateTexture(nil, "BACKGROUND")
+            activeBg:SetPoint("TOPLEFT", 2, 0)
+            activeBg:SetPoint("BOTTOMRIGHT", 0, 0)
+            Paint(activeBg, r, g, b, 0.16)
+            activeBg:Hide()
+            row.activeBg = activeBg
+            local icon = row:CreateTexture(nil, "ARTWORK")
+            icon:SetSize(16, 16)
+            icon:SetPoint("LEFT", 6, 0)
+            icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+            row.icon = icon
+            local edit = CreateFrame("Button", nil, row)
+            edit:SetSize(16, 16)
+            edit:SetPoint("RIGHT", -4, 0)
+            edit:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+            edit:SetHighlightTexture(QB.TEX_HILIGHT, "ADD")
+            edit:SetScript("OnClick", function(self)
+                local p = self:GetParent()
+                if p and p.specIndex then
+                    QuickBar.OpenSpecEditor(p.specIndex)
+                end
+            end)
+            edit:SetScript("OnEnter", function(self)
+                if GameTooltip then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:ClearLines()
+                    GameTooltip:AddLine("Edit Spec", Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+                    GameTooltip:AddLine("Customize name and icon.", 0.7, 0.7, 0.72)
+                    GameTooltip:Show()
+                end
+            end)
+            edit:SetScript("OnLeave", function()
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+            row.editBtn = edit
+            local check = row:CreateTexture(nil, "OVERLAY")
+            check:SetSize(14, 14)
+            check:SetPoint("RIGHT", edit, "LEFT", -4, 0)
+            check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+            check:SetVertexColor(Const.GOLD[1], Const.GOLD[2], Const.GOLD[3], 1)
+            check:Hide()
+            row.check = check
+            local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            fs:SetPoint("LEFT", icon, "RIGHT", 6, 0)
+            fs:SetPoint("RIGHT", check, "LEFT", -4, 0)
+            fs:SetJustifyH("LEFT")
+            fs:SetWordWrap(false)
+            row.label = fs
+            local hl = row:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            Paint(hl, r, g, b, 0.22)
+            row:SetScript("OnClick", function(self, button)
+                if button == "RightButton" then
+                    QuickBar.OpenSpecEditor(self.specIndex)
+                    return
+                end
+                Fn.SwitchTalentGroup(self.specIndex)
+                HideSpecFlyout()
+            end)
+            row:SetScript("OnEnter", function(self)
+                if GameTooltip then
+                    QB.AnchorRowTooltip(self, f)
+                    GameTooltip:ClearLines()
+                    local cfg = Fn.GetSpecConfig(self.specIndex)
+                    GameTooltip:AddLine(cfg.name, Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+                    if Fn.GetActiveTalentGroup() == self.specIndex then
+                        GameTooltip:AddLine("Currently Active", 0.4, 1.0, 0.4)
+                    else
+                        GameTooltip:AddLine("Left-Click to activate", 0.7, 0.7, 0.72)
+                    end
+                    GameTooltip:AddLine("Right-Click to edit name / icon", 0.7, 0.7, 0.72)
+                    GameTooltip:Show()
+                end
+            end)
+            row:SetScript("OnLeave", function()
+                if GameTooltip then GameTooltip:Hide() end
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.15, function()
+                        local fly = QB.specFlyout
+                        if fly and fly:IsShown() and not fly:IsMouseOver() then
+                            local btn = QB.specButton
+                            if not (btn and btn:IsMouseOver()) then
+                                HideSpecFlyout()
+                            end
+                        end
+                    end)
+                end
+            end)
+            f.rows[i] = row
+        end
+        local cfg = Fn.GetSpecConfig(i)
+        local isActive = (active == i)
+        row.specIndex = i
+        row.icon:SetTexture(cfg.icon or Const.QUESTION)
+        row.label:SetText(cfg.name)
+        if isActive then
+            row.label:SetTextColor(Const.GOLD[1], Const.GOLD[2], Const.GOLD[3])
+            row.check:Show()
+            row.accent:Show()
+            row.activeBg:Show()
+        else
+            row.label:SetTextColor(0.92, 0.92, 0.94)
+            row.check:Hide()
+            row.accent:Hide()
+            row.activeBg:Hide()
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * rowH)
+        row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * rowH)
+        row:Show()
+    end
+
+    local flyH = 8 + 2 * rowH
+    f:SetSize(width, flyH)
+    local opensUp = true
+    local sbTop = Fn.SafeNum(sb.GetTop and sb:GetTop())
+    local uiTop = Fn.SafeNum(UIParent.GetTop and UIParent:GetTop())
+    local sbBot = Fn.SafeNum(sb.GetBottom and sb:GetBottom())
+    local uiBot = Fn.SafeNum(UIParent.GetBottom and UIParent:GetBottom())
+    if sbTop and uiTop and (uiTop - sbTop) < (flyH + 8) then
+        local roomBelow = (sbBot and uiBot) and (sbBot - uiBot) or 0
+        if roomBelow >= (flyH + 8) then
+            opensUp = false
+        end
+    end
+    QB.specFlyoutOpensUp = opensUp
+    f:ClearAllPoints()
+    if opensUp then
+        f:SetPoint("BOTTOM", sb, "TOP", 0, 4)
+    else
+        f:SetPoint("TOP", sb, "BOTTOM", 0, -4)
+    end
+    f:Show()
+    f:Raise()
+    if sb.arrow and sb.arrow.SetRotation then
+        sb.arrow:SetRotation(opensUp and math.pi or 0)
+    end
+    -- Keep button tooltip hidden while the spec flyout is open so it never overlaps rows.
+    if GameTooltip then
+        GameTooltip:Hide()
+    end
+end
+
+function QB.RefreshSpecButton()
+    local bar = QB.bar
+    local db = State.db
+    local show = bar and db and db.quickBarShowSpec ~= false and (Fn.GetNumTalentGroups() >= 2)
+    if not show then
+        HideSpecFlyout()
+        if QB.specButton then
+            QB.specButton:Hide()
+        end
+        return 0
+    end
+    local sb = QB.specButton
+    if not sb then
+        sb = MakeIconButton(bar, BTN)
+        sb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        WireIconDrag(sb)
+        EnsureSelectorArrow(sb)
+        local r, g, b = Fn.GetClassAccent()
+        Paint(sb.glow, r, g, b, 0.95)
+        sb:SetScript("OnClick", function(_, button)
+            if button == "RightButton" then
+                QuickBar.OpenSpecEditor(Fn.GetActiveTalentGroup())
+                return
+            end
+            local fly = QB.specFlyout
+            if fly and fly:IsShown() then
+                HideSpecFlyout()
+            else
+                QB.OpenSpecFlyout()
+            end
+        end)
+        sb:SetScript("OnEnter", function(self)
+            QB.OpenSpecFlyout()
+            if not (QB.specFlyout and QB.specFlyout:IsShown()) then
+                QB.ShowSpecButtonTooltip(self)
+            end
+        end)
+        sb:SetScript("OnLeave", function(self)
+            if self:IsMouseOver() then
+                return
+            end
+            if GameTooltip then
+                GameTooltip:Hide()
+            end
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.15, function()
+                    local fly = QB.specFlyout
+                    if fly and fly:IsShown() and not fly:IsMouseOver() then
+                        local btn = QB.specButton
+                        if not (btn and btn:IsMouseOver()) then
+                            HideSpecFlyout()
+                        end
+                    end
+                end)
+            end
+        end)
+        QB.specButton = sb
+    end
+    local active = Fn.GetActiveTalentGroup()
+    local cfg = Fn.GetSpecConfig(active)
+    sb.icon:SetTexture(cfg.icon or Const.QUESTION)
+    sb.icon:SetVertexColor(1, 1, 1)
+    sb.glow:Show()
+    if sb.border then
+        sb.border:Hide()
+    end
+    EnsureSelectorArrow(sb)
+    if sb.arrow and sb.arrow.SetRotation then
+        sb.arrow:SetRotation((QB.specFlyoutOpensUp ~= false) and math.pi or 0)
+    end
+    sb:Show()
+    if QB.specFlyout and QB.specFlyout:IsShown() then
+        QB.OpenSpecFlyout()
+    end
+    return 1
+end
+
+---------------------------------------------------------------------------
 -- Public
 ---------------------------------------------------------------------------
 
@@ -1148,6 +1786,7 @@ local function BindCoreBuses()
     Fn.RegisterCoreCallback("Gear", "XiusGearSet.QuickBar", OnBusRefresh)
     Fn.RegisterCoreCallback("Inventory", "XiusGearSet.QuickBar", OnBusRefresh)
     Fn.RegisterCoreCallback("Zone", "XiusGearSet.QuickBar", OnBusRefresh)
+    Fn.RegisterCoreCallback("Spec", "XiusGearSet.QuickBar", OnBusRefresh)
     QB._coreBound = true
 end
 
@@ -1166,6 +1805,8 @@ local function SyncBarEvents()
             ev:RegisterEvent("EQUIPMENT_SWAP_FINISHED")
             ev:RegisterEvent("BAG_UPDATE_COOLDOWN")
             ev:RegisterEvent("SPELL_UPDATE_COOLDOWN")
+            ev:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+            ev:RegisterEvent("PLAYER_TALENT_UPDATE")
             QB.evRegistered = true
         end
     elseif QB.evRegistered then
@@ -1179,6 +1820,7 @@ function QuickBar.Refresh()
     -- Never create/show chrome while the bar is disabled (fresh installs stay clean).
     if not QuickBar.IsEnabled() then
         HideSetFlyout()
+        HideSpecFlyout()
         if QB.bar then
             QB.bar:Hide()
         end
@@ -1197,29 +1839,36 @@ function QuickBar.Refresh()
     ApplyLock()
 
     local nSets = RefreshSetSelector()
+    local nSpec = QB.RefreshSpecButton()
     local nTrink = RefreshTrinketButtons()
 
     local y = -14
+    local curX = 6
     local sel = QB.setSelector
-    if sel then
+    if sel and nSets > 0 then
         sel:ClearAllPoints()
-        sel:SetPoint("TOPLEFT", f, "TOPLEFT", 6, y)
+        sel:SetPoint("TOPLEFT", f, "TOPLEFT", curX, y)
+        curX = curX + BTN + GAP
     end
-    local startX = 6 + nSets * (BTN + GAP)
-    if nSets > 0 and nTrink > 0 then
-        startX = startX + 6
+    local sb = QB.specButton
+    if sb and nSpec > 0 then
+        sb:ClearAllPoints()
+        sb:SetPoint("TOPLEFT", f, "TOPLEFT", curX, y)
+        curX = curX + BTN + GAP
+    end
+    local leftCount = nSets + nSpec
+    if leftCount > 0 and nTrink > 0 then
+        curX = curX + 4
     end
     for i = 1, nTrink do
         local b = trinketButtons[i]
         b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", f, "TOPLEFT", startX + (i - 1) * (BTN + GAP), y)
+        b:SetPoint("TOPLEFT", f, "TOPLEFT", curX + (i - 1) * (BTN + GAP), y)
     end
 
-    local total = nSets + nTrink
-    if nSets > 0 and nTrink > 0 then
-        total = total + 0.4
-    end
-    f:SetWidth(max(90, 12 + total * (BTN + GAP)))
+    local total = leftCount + nTrink
+    local sepPad = (leftCount > 0 and nTrink > 0) and 4 or 0
+    f:SetWidth(max(90, 12 + total * (BTN + GAP) - GAP + sepPad))
     f:SetHeight(BTN + 20)
     f:Show()
     SyncBarEvents()

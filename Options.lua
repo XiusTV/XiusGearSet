@@ -333,6 +333,63 @@ local function BuildSets(api, db)
         db.quickBarShowTrinkets = nil
         Apply()
     end, "Quick-swap button for Off Hand beside the Set Selector.")
+
+    api:AddSection("Dual Spec Switcher")
+    api:AddCheckbox("Show Dual Spec button on Quick Bar", function()
+        return db.quickBarShowSpec ~= false
+    end, function(value)
+        db.quickBarShowSpec = value and true or false
+        Apply()
+    end, "Shows a spec switcher button with a hover flyout on the Quick Bar when Dual Specialization is unlocked.")
+
+    db.specs = db.specs or { [1] = {}, [2] = {} }
+    for idx = 1, 2 do
+        local labelPrefix = (idx == 1) and "Primary Spec" or "Secondary Spec"
+        api:AddEditBox(labelPrefix .. " Name", function()
+            local entry = db.specs and db.specs[idx]
+            return (entry and type(entry.name) == "string") and entry.name or ""
+        end, function(value)
+            local curIcon = db.specs and db.specs[idx] and db.specs[idx].icon or nil
+            Fn.SetSpecConfig(idx, value, curIcon)
+        end, "Custom display name for " .. labelPrefix .. ". Leave blank to use the default name.")
+
+        api:AddEditBox(labelPrefix .. " Icon", function()
+            local entry = db.specs and db.specs[idx]
+            return (entry and entry.icon ~= nil) and tostring(entry.icon) or ""
+        end, function(value)
+            local curName = db.specs and db.specs[idx] and db.specs[idx].name or nil
+            Fn.SetSpecConfig(idx, curName, value)
+        end, "Texture path, icon name, or spell ID for " .. labelPrefix .. ". Leave blank to use your primary talent tree icon.")
+    end
+
+    api:AddButtonGroup({
+        {
+            text = "Pick Primary Icon",
+            width = 124,
+            onClick = function()
+                if ns.QuickBar and ns.QuickBar.OpenSpecEditor then
+                    ns.QuickBar.OpenSpecEditor(1)
+                end
+            end,
+        },
+        {
+            text = "Pick Secondary Icon",
+            width = 136,
+            onClick = function()
+                if ns.QuickBar and ns.QuickBar.OpenSpecEditor then
+                    ns.QuickBar.OpenSpecEditor(2)
+                end
+            end,
+        },
+        {
+            text = "Reset Specs",
+            width = 96,
+            onClick = function()
+                Fn.ResetSpecConfig()
+                RefreshPage()
+            end,
+        },
+    })
 end
 
 local function BuildEvents(api, db)

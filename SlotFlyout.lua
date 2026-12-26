@@ -1467,6 +1467,10 @@ end
 
 SlotFlyout.HideNewSetDialog = HideNewSetDialog
 
+function SlotFlyout.GetCuratedIcons()
+    return SF.CURATED_ICONS
+end
+
 local function LevelHeaderAnchor()
     return _G.CharacterLevelText
         or _G.CharacterNameText
@@ -3002,11 +3006,19 @@ function SlotFlyout.OnLogin()
     watcher:RegisterEvent("ADDON_LOADED")
     watcher:RegisterEvent("EQUIPMENT_SETS_CHANGED")
     -- Bulk gear swaps spam these; ThrottledStripRefresh coalesces them (0.05s).
-    watcher:RegisterEvent("BAG_UPDATE_DELAYED")
-    if watcher.RegisterUnitEvent then
-        pcall(watcher.RegisterUnitEvent, watcher, "UNIT_INVENTORY_CHANGED", "player")
+    if Fn.RegisterCoreCallback then
+        Fn.RegisterCoreCallback("Inventory", "XiusGearSet.SlotFlyoutInv", function()
+            if _G.CharacterFrame and _G.CharacterFrame.IsShown and _G.CharacterFrame:IsShown() then
+                ThrottledStripRefresh()
+            end
+        end)
     else
-        watcher:RegisterEvent("UNIT_INVENTORY_CHANGED")
+        watcher:RegisterEvent("BAG_UPDATE_DELAYED")
+        if watcher.RegisterUnitEvent then
+            pcall(watcher.RegisterUnitEvent, watcher, "UNIT_INVENTORY_CHANGED", "player")
+        else
+            watcher:RegisterEvent("UNIT_INVENTORY_CHANGED")
+        end
     end
     watcher:SetScript("OnEvent", function(self, event, name)
         if event == "ADDON_LOADED" then

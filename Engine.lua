@@ -1333,8 +1333,11 @@ function Engine.EquipItemByID(itemID, invSlot, fromBag, fromSlot, opts)
     end
 
     if itemID == 0 then
-        local bag, slot = Engine.FindEmptyBagSlot()
-        if bag and not (IsInventoryItemLocked and IsInventoryItemLocked(invSlot)) then
+        local bag, slot = fromBag, fromSlot
+        if not (bag and slot) then
+            bag, slot = Engine.FindEmptyBagSlot()
+        end
+        if bag and slot and not (IsInventoryItemLocked and IsInventoryItemLocked(invSlot)) then
             pcall(PickupInventoryItem, invSlot)
             if Container and Container.PickupContainerItem then
                 pcall(Container.PickupContainerItem, bag, slot)
@@ -1599,21 +1602,30 @@ function Engine.UnequipAll()
     end
 
     local emptyNeeded = #toStrip
-    local emptyCount = 0
+    local emptySlots = {}
     if Container then
         for bag = 0, BagSlotCount() do
-            local okN, n = pcall(Container.GetContainerNumSlots, bag)
-            n = (okN and not Fn.IsSecret(n) and tonumber(n)) or 0
-            for slot = 1, n do
-                local ok, id = pcall(Container.GetContainerItemID, bag, slot)
-                if ok and not Fn.IsSecret(id) and not id then
-                    emptyCount = emptyCount + 1
+            local bagType = 0
+            if bag > 0 and Container.GetContainerNumFreeSlots then
+                local okF, _, bt = pcall(Container.GetContainerNumFreeSlots, bag)
+                if okF and not Fn.IsSecret(bt) and tonumber(bt) then
+                    bagType = tonumber(bt)
+                end
+            end
+            if bagType == 0 then
+                local okN, n = pcall(Container.GetContainerNumSlots, bag)
+                n = (okN and not Fn.IsSecret(n) and tonumber(n)) or 0
+                for slot = 1, n do
+                    local ok, id = pcall(Container.GetContainerItemID, bag, slot)
+                    if ok and not Fn.IsSecret(id) and not id then
+                        emptySlots[#emptySlots + 1] = { bag = bag, slot = slot }
+                    end
                 end
             end
         end
     end
-    if emptyCount < emptyNeeded then
-        Fn.Print("Not enough bag space to unequip all (" .. emptyCount .. " free, need " .. emptyNeeded .. ").")
+    if #emptySlots < emptyNeeded then
+        Fn.Print("Not enough bag space to unequip all (" .. #emptySlots .. " free, need " .. emptyNeeded .. ").")
         return false
     end
 
@@ -1622,11 +1634,12 @@ function Engine.UnequipAll()
     local queued = 0
     for i = 1, #toStrip do
         local slot = toStrip[i]
+        local dst = emptySlots[i]
         if Fn.InCombat() and not Const.COMBAT_SLOTS[slot] then
             Engine.combatQueue[slot] = 0
             queued = queued + 1
         else
-            if Engine.EquipItemByID(0, slot, nil, nil, { fromAddon = true }) then
+            if Engine.EquipItemByID(0, slot, dst and dst.bag, dst and dst.slot, { fromAddon = true }) then
                 stripped = stripped + 1
             elseif Fn.InCombat() then
                 Engine.combatQueue[slot] = 0

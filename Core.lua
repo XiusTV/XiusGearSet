@@ -34,7 +34,7 @@ local Svc = ns.Svc
 
 Const.ADDON = addonName
 Const.TITLE = "Xius Gear Set"
-Const.VERSION = "1.2.0"
+Const.VERSION = "1.3.0"
 Const.DB_VERSION = 1
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
 Const.GOLD = { 1, 209 / 255, 0 }
@@ -151,6 +151,11 @@ Const.DEFAULTS = {
     quickBarSlotTrinket2 = true,
     quickBarSlotMainHand = true,
     quickBarSlotOffHand = true,
+    quickBarShowSpec = true,
+    specs = {
+        [1] = { name = nil, icon = nil },
+        [2] = { name = nil, icon = nil },
+    },
     eventsEnabled = true,
     eventRules = {},
     -- Compact automation rules (per-character). Empty string = <None>.
@@ -344,7 +349,7 @@ end
 
 function Fn.RegisterCoreCallback(eventKey, owner, fn)
     local core = Fn.Core()
-    if not (core and core.RegisterCallback and core.Callback) then
+    if not core or not core.RegisterCallback or not core.Callback then
         return false
     end
     local event = core.Callback[eventKey] or eventKey
@@ -377,12 +382,310 @@ function Fn.CharKey()
     if type(realm) ~= "string" or realm == "" then
         realm = "Realm"
     end
-    realm = gsub(realm, "%s+", "")
+    realm = gsub(realm or "Realm", "%s+", "")
     return format("%s-%s", name, realm)
 end
 
 function Fn.GetDB()
     return State.db
+end
+
+---------------------------------------------------------------------------
+-- Dual Spec helpers (WoW: Forever / Classic talent groups)
+---------------------------------------------------------------------------
+
+Const.SPEC_DEFAULT_NAMES = {
+    [1] = "Primary Spec",
+    [2] = "Secondary Spec",
+}
+Const.SPEC_DEFAULT_ICONS = {
+    [1] = "Interface\\Icons\\Ability_Marksmanship",
+    [2] = "Interface\\Icons\\Ability_DualWield",
+}
+
+function Fn.GetClassAccent()
+    if UnitClass then
+        local ok, _, classFile = pcall(UnitClass, "player")
+        if ok and canaccessvalue(classFile) and type(classFile) == "string" then
+            local tbl = _G.CUSTOM_CLASS_COLORS or _G.RAID_CLASS_COLORS
+            local c = tbl and tbl[classFile]
+            if c and type(c.r) == "number" then
+                return c.r, c.g, c.b
+            end
+        end
+    end
+    return Const.GOLD[1], Const.GOLD[2], Const.GOLD[3]
+end
+
+function Fn.GetNumTalentGroups()
+    local fn = _G.GetNumTalentGroups
+        or (C_SpecializationInfo and C_SpecializationInfo.GetNumSpecGroups)
+        or _G.GetNumSpecGroups
+    if type(fn) ~= "function" then
+        return 1
+    end
+    local ok, n = pcall(fn, false, false)
+    if ok and not Fn.IsSecret(n) and type(n) == "number" and n >= 1 then
+        return n
+    end
+    return 1
+end
+
+function Fn.GetActiveTalentGroup()
+    local fn = (C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup)
+        or _G.GetActiveTalentGroup
+        or _G.GetActiveSpecGroup
+    if type(fn) ~= "function" then
+        return 1
+    end
+    local ok, g = pcall(fn, false, false)
+    if ok and not Fn.IsSecret(g) and type(g) == "number" and g >= 1 then
+        return g
+    end
+    return 1
+end
+
+function Fn.SwitchTalentGroup(groupIndex)
+    groupIndex = tonumber(groupIndex)
+    if groupIndex ~= 1 and groupIndex ~= 2 then
+        return false
+    end
+    if Fn.InCombat() then
+        Fn.Print("Cannot switch specialization while in combat.")
+        return false
+    end
+    if Fn.GetNumTalentGroups() < 2 then
+        Fn.Print("Dual Specialization is not unlocked on this character.")
+        return false
+    end
+    if Fn.GetActiveTalentGroup() == groupIndex then
+        return true
+    end
+    local fn = (C_SpecializationInfo and C_SpecializationInfo.SetActiveSpecGroup)
+        or _G.SetActiveTalentGroup
+        or _G.SetActiveSpecGroup
+    if type(fn) ~= "function" then
+        Fn.Print("Specialization switching is not available on this client.")
+        return false
+    end
+    local ok = pcall(fn, groupIndex)
+    return ok and true or false
+end
+
+function Fn.ResolveSpecIcon(raw)
+    if Fn.IsSecret(raw) or raw == nil then
+        return nil
+    end
+    if type(raw) == "number" then
+        if raw <= 0 then
+            return nil
+        end
+        if C_Spell and C_Spell.GetSpellTexture then
+            local ok, tex = pcall(C_Spell.GetSpellTexture, raw)
+            if ok and tex and not Fn.IsSecret(tex) then
+                return tex
+            end
+        end
+        return raw
+    end
+    if type(raw) ~= "string" then
+        return nil
+    end
+    local trimmed = gsub(raw, "^%s*(.-)%s*$", "%1")
+    if trimmed == "" then
+        return nil
+    end
+    local asNum = tonumber(trimmed)
+    if asNum and asNum > 0 then
+        return Fn.ResolveSpecIcon(asNum)
+    end
+    if trimmed:find("\\", 1, true) or trimmed:find("/", 1, true) then
+        return trimmed
+    end
+    if C_Spell and C_Spell.GetSpellTexture then
+        local ok, tex = pcall(C_Spell.GetSpellTexture, trimmed)
+        if ok and tex and not Fn.IsSecret(tex) then
+            return tex
+        end
+    end
+    return "Interface\\Icons\\" .. trimmed
+end
+
+function Fn.GetDefaultSpecIcon(groupIndex)
+    groupIndex = (groupIndex == 2) and 2 or 1
+    local numTabsFn = _G.GetNumTalentTabs
+    local tabInfoFn = _G.GetTalentTabInfo
+    if type(numTabsFn) == "function" and type(tabInfoFn) == "function" then
+        local okTabs, numTabs = pcall(numTabsFn, false, false)
+        numTabs = (okTabs and not Fn.IsSecret(numTabs) and type(numTabs) == "number") and numTabs or 0
+        local bestPoints, bestIcon, firstIcon = -1, nil, nil
+        for i = 1, numTabs do
+            local ok, a, b, c, d, e = pcall(tabInfoFn, i, false, false, groupIndex)
+            if ok and not Fn.IsSecret(a) then
+                local icon, points
+                if type(c) == "number" then
+                    icon, points = b, c
+                elseif type(e) == "number" then
+                    icon, points = d, e
+                end
+                if not Fn.IsSecret(icon) and (type(icon) == "string" or type(icon) == "number") and icon ~= "" then
+                    if not firstIcon then
+                        firstIcon = icon
+                    end
+                    points = (not Fn.IsSecret(points) and type(points) == "number") and points or 0
+                    if points > bestPoints then
+                        bestPoints = points
+                        bestIcon = icon
+                    end
+                end
+            end
+        end
+        if bestIcon and bestPoints > 0 then
+            return bestIcon
+        end
+        if firstIcon then
+            return firstIcon
+        end
+    end
+    if C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfo then
+        local ok, _, _, _, icon = pcall(C_SpecializationInfo.GetSpecializationInfo, groupIndex)
+        if ok and icon and not Fn.IsSecret(icon) then
+            return icon
+        end
+    end
+    return Const.SPEC_DEFAULT_ICONS[groupIndex] or Const.QUESTION
+end
+
+function Fn.GetSpecConfig(groupIndex)
+    groupIndex = (groupIndex == 2) and 2 or 1
+    local db = State.db
+    local entry = db and type(db.specs) == "table" and db.specs[groupIndex]
+    local customName = (entry and type(entry.name) == "string" and entry.name ~= "") and entry.name or nil
+    local customIconRaw = entry and entry.icon or nil
+    local defaultName = Const.SPEC_DEFAULT_NAMES[groupIndex]
+    local defaultIcon = Fn.GetDefaultSpecIcon(groupIndex)
+    local resolvedIcon = Fn.ResolveSpecIcon(customIconRaw) or defaultIcon
+    return {
+        index = groupIndex,
+        name = customName or defaultName,
+        customName = customName,
+        icon = resolvedIcon,
+        customIcon = customIconRaw,
+        defaultName = defaultName,
+        defaultIcon = defaultIcon,
+    }
+end
+
+function Fn.SetSpecConfig(groupIndex, name, icon)
+    groupIndex = (groupIndex == 2) and 2 or 1
+    local db = State.db
+    if not db then
+        return
+    end
+    db.specs = db.specs or {}
+    db.specs[groupIndex] = db.specs[groupIndex] or {}
+    if type(name) == "string" then
+        name = gsub(name, "^%s*(.-)%s*$", "%1")
+        db.specs[groupIndex].name = (name ~= "") and name or nil
+    elseif name == nil then
+        db.specs[groupIndex].name = nil
+    end
+    if type(icon) == "string" then
+        icon = gsub(icon, "^%s*(.-)%s*$", "%1")
+        db.specs[groupIndex].icon = (icon ~= "") and icon or nil
+    elseif type(icon) == "number" and icon > 0 then
+        db.specs[groupIndex].icon = icon
+    elseif icon == nil then
+        db.specs[groupIndex].icon = nil
+    end
+    Fn.ApplyLive()
+end
+
+function Fn.ResetSpecConfig(groupIndex)
+    local db = State.db
+    if not db then
+        return
+    end
+    db.specs = db.specs or {}
+    if groupIndex == 1 or groupIndex == 2 then
+        db.specs[groupIndex] = { name = nil, icon = nil }
+    else
+        db.specs[1] = { name = nil, icon = nil }
+        db.specs[2] = { name = nil, icon = nil }
+    end
+    Fn.ApplyLive()
+end
+
+-- Build the full searchable icon pool (talent tree icons + curated quick-access
+-- icons + GetMacroIcons / GetMacroItemIcons), reusing scratch tables.
+function Fn.BuildSpecIconPool(filter)
+    local list = ns._specIconList or {}
+    local seen = ns._specIconSeen or {}
+    local macroBuf = ns._specMacroBuf or {}
+    ns._specIconList = list
+    ns._specIconSeen = seen
+    ns._specMacroBuf = macroBuf
+    wipe(list)
+    wipe(seen)
+
+    local needle = (type(filter) == "string") and lower(gsub(filter, "^%s*(.-)%s*$", "%1")) or ""
+
+    local function Add(tex)
+        if tex == nil or Fn.IsSecret(tex) then
+            return
+        end
+        local key = tostring(tex)
+        if key == "" or seen[key] then
+            return
+        end
+        if needle ~= "" and not lower(key):find(needle, 1, true) then
+            return
+        end
+        seen[key] = true
+        list[#list + 1] = tex
+    end
+
+    -- 1. Character's own talent tree icons (quick-access at very top)
+    local numTabsFn = _G.GetNumTalentTabs
+    local tabInfoFn = _G.GetTalentTabInfo
+    if type(numTabsFn) == "function" and type(tabInfoFn) == "function" then
+        local okTabs, numTabs = pcall(numTabsFn, false, false)
+        numTabs = (okTabs and not Fn.IsSecret(numTabs) and type(numTabs) == "number") and numTabs or 0
+        for i = 1, numTabs do
+            local ok, a, b, c, d, e = pcall(tabInfoFn, i, false, false, 1)
+            if ok and not Fn.IsSecret(a) then
+                local icon = (type(c) == "number" and b) or (type(e) == "number" and d) or nil
+                if icon and not Fn.IsSecret(icon) and icon ~= "" then
+                    Add(icon)
+                end
+            end
+        end
+    end
+
+    -- 2. Quick-access curated spec/role icons (shared with Gear Set picker)
+    local curated = ns.SlotFlyout and ns.SlotFlyout.GetCuratedIcons and ns.SlotFlyout.GetCuratedIcons()
+    if type(curated) == "table" then
+        for i = 1, #curated do
+            Add(curated[i])
+        end
+    end
+    for i = 1, #Const.SET_ICONS do
+        Add(Const.SET_ICONS[i])
+    end
+
+    -- 3. Full WoW macro & item icon pool
+    wipe(macroBuf)
+    if GetMacroIcons then
+        pcall(GetMacroIcons, macroBuf)
+    end
+    if GetMacroItemIcons then
+        pcall(GetMacroItemIcons, macroBuf)
+    end
+    for i = 1, #macroBuf do
+        Add(macroBuf[i])
+    end
+
+    return list
 end
 
 function Fn.GetMeta(setName)
@@ -503,6 +806,17 @@ local function InitDB()
     end
     if db.quickBarSlotOffHand == nil then
         db.quickBarSlotOffHand = true
+    end
+    if db.quickBarShowSpec == nil then
+        db.quickBarShowSpec = true
+    end
+    if type(db.specs) ~= "table" then
+        db.specs = {}
+    end
+    for i = 1, 2 do
+        if type(db.specs[i]) ~= "table" then
+            db.specs[i] = { name = nil, icon = nil }
+        end
     end
     db.trinketQueue = db.trinketQueue or { [13] = {}, [14] = {} }
     db.trinketQueueEnabledSlots = db.trinketQueueEnabledSlots or { [13] = true, [14] = true }
