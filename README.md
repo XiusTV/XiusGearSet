@@ -1,58 +1,38 @@
-# Xius Gear Set
+# Xius GearSet
 
-> Gear sets, slot flyouts, event-triggered swaps, and an automatic trinket queue.
+**CurseForge:** [**Download on CurseForge**](https://www.curseforge.com/wow/addons/xius-gearset)
 
-## Overview
-
-**Xius Gear Set** is a combat-safe equipment manager for Forever. Save named sets, hover equipment slots for bag flyouts, auto-swap on mount/zone/spec/combat events, and keep trinkets rotating from a ready queue.
-
-Settings live inside **Xius Core**. Open them with `/xgear` or from the `/xius` workspace.
+Quick equipment set manager for swapping gear between roles, specs, and activities, built and tested for **WoW Forever**.
 
 ## Features
 
-- **Character-sheet set bar** — Docked under the Equipment tab with Save, New, Delete, Auto, and a set dropdown
-- **Custom set builder** — Name sets, pick icons, and include/ignore individual slots (Head through Tabard)
-- **Slot hover flyouts** — Matching bag items with quality borders, cooldowns, tooltips, and optional Unequip (Alt-hold option available)
-- **Event automation** — Priority swaps for Mounted → Swimming → Zone/Spec, plus dungeon/raid, battleground, open world/city, combat enter/leave, and stance/form triggers
-- **Manual override protection** — Manual gear changes pause automation until the next real state change
-- **Trinket auto-queue** — Out of combat, swaps in the next ready queued trinket when the equipped one goes on cooldown
-- **Floating quick bar** — Optional movable HUD with set selector plus Trinket/Weapon quick-swap buttons
-- **Tooltip labels** — Shows which saved sets an item belongs to, directly under the item name
-- **Combat-safe queuing** — Weapons can swap in combat; armor and jewelry apply when combat ends
+- **Conflict-Free Gear Swapping:** Phased multi-pass swapper driven by `ITEM_UNLOCKED` for clean 2H/dual-wield, ring, and trinket swaps with automatic combat deferral.
+- **Exact Item Matching:** Distinguishes duplicate items by physical item GUID, enchant, suffix, and bonus IDs so the exact right piece is always equipped.
+- **Slot Flyouts, QuickBar & Upgrade Scoring:** Fast per-slot flyouts, movable QuickBar, automatic trinket queue, and unenchanted 2H/1H-safe upgrade comparison.
 
-## Slash Commands
+## Requirements
 
-Primary command: `/xgear` (aliases: `/xgs`, `/xiusgearset`)
+- Requires [**Xius Core**](https://www.curseforge.com/wow/addons/xius-core) — Central settings hub, profiles, minimap button, UI styling, QoL, graphics, and diagnostics.
 
-| Command | Action |
-| :--- | :--- |
-| `/xgear` | Open Gear Set settings |
-| `/xgear equip <SetName>` | Equip a set by name (macro-friendly) |
-| `/xgear unequip` | Unequip gear (shirt and tabard stay on) |
-| `/xgear lock` / `/xgear unlock` | Lock or unlock the floating quick bar |
-| `/xgear reset` | Reset character settings (keeps saved frame positions) |
+## Part of the Xius Suite
 
-## Dependencies
+- [**Xius Commerce**](https://www.curseforge.com/wow/addons/xius-commerce) — Unified One Bank, offline alt banking, Auction House tools, and Guild Professions scanner.
+- [**Xius Loot**](https://www.curseforge.com/wow/addons/xius-loot) — Raid/dungeon roll tracker, `softres.it` import, Master Loot tools, FastLoot, trade timers, and CSV history.
+- [**Xius Maps**](https://www.curseforge.com/wow/addons/xius-maps) — World map enhancements, dungeon maps with boss loot/abilities, routes, and toggleable Classic Quest Log.
+- [**Xius Guide**](https://www.curseforge.com/wow/addons/xius-guide) — In-game leveling guides (*Solo Fast* & *Completionist*), quest pins, waypoints, and gear upgrade popups.
+- [**Xius Tracker**](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker) — XP/rep/gold/kills-to-level tracking, buff assignments, missing-buff reminders, kill streaks, and spell upgrade alerts.
+- [**Xius Frames**](https://www.curseforge.com/wow/addons/xius-frames) — Clean, customizable unit, party, and raid frames styled to match the suite.
+- [**Xius Threat Meter**](https://www.curseforge.com/wow/addons/xius-threat-meter) — Lightweight, accurate threat meter for dungeons and raids.
+- [**Xius Marks Bar**](https://www.curseforge.com/wow/addons/xius-marks-bar) — Compact bar for raid markers, ready checks, pull timers, and break timers.
+- [**Xius LFG**](https://www.curseforge.com/wow/addons/xius-lfg) — Looking-for-group browser combined with Xius Chat (spam filter, whisper alerts, and shared chat history).
+- [**Xius ItsDead**](https://www.curseforge.com/wow/addons/xius-itsdead) — Target/kill feedback and integrated nameplates (includes the former *Xius Plates*).
+- [**Xius Tooltip**](https://www.curseforge.com/wow/addons/xius-tooltip) — Enhanced, clean item and unit tooltips.
+- [**Xius GearSet**](https://www.curseforge.com/wow/addons/xius-gearset) — Quick equipment set manager for swapping gear between roles and activities.
 
-Requires **[Xius Core](https://github.com/XiusTV/XiusCore)** (`/xius`).
+---
 
-## Compatibility
+## Support
 
-Built for **WoW Forever**.
+If you enjoy the Xius addons and want to support ongoing development, consider buying me a coffee: [**buymeacoffee.com/xius**](https://buymeacoffee.com/xius)
 
-## More from Xius
-
-- **[Xius Core](https://www.curseforge.com/wow/addons/xius-core):** Central configuration hub and QoL suite.
-- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with Gear Rating, class borders, and docked bars.
-- **[Xius Threat Meter](https://www.curseforge.com/wow/addons/xius-threat-meter):** Lightweight aggro tracking.
-- **[Xius XP & Rep Tracker](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker):** Session progress monitoring.
-- **[Xius Marks Bar](https://www.curseforge.com/wow/addons/xius-marks-bar):** Compact raid marking.
-- **[Xius Max Graphics](https://www.curseforge.com/wow/addons/xius-max-graphics):** Engine optimization tool.
-- **[Xius Kill Streak](https://www.curseforge.com/wow/addons/xius-kill-streak):** Combat performance announcements.
-- **[Xius It's Dead](https://www.curseforge.com/wow/addons/xius-its-dead):** DoT lethality and TTK tracker.
-- **[Xius Spell Upgrade](https://www.curseforge.com/wow/addons/xius-spell-upgrade):** Action bar spell rank upgrade alerts.
-- **[Xius Debug](https://www.curseforge.com/wow/addons/xius-debug):** Developer diagnostic utility.
-
-## Author
-
-**Xius** ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
+- **AI Disclosure:** This addon was developed with the assistance of AI coding tools.
