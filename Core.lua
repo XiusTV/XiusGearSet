@@ -1,5 +1,5 @@
 --[[
-    Xius Gear Set — Core
+    Xius Gear Set â€” Core
     Namespace, defaults, per-character DB, slash commands, boot.
     Modern / Forever API.
 ]]
@@ -34,7 +34,7 @@ local Svc = ns.Svc
 
 Const.ADDON = addonName
 Const.TITLE = "Xius Gear Set"
-Const.VERSION = "1.3.0"
+Const.VERSION = "1.4.0"
 Const.DB_VERSION = 1
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
 Const.GOLD = { 1, 209 / 255, 0 }
@@ -290,7 +290,7 @@ end
 
 -- Cooldown swipes (and any other decorative overlay) must never take the mouse,
 -- or they block / clear the tooltip of the button underneath.
--- Keep only EnableMouse(false) — no EnableMouseMotion / SetPropagateMouseMotion (taint).
+-- Keep only EnableMouse(false) â€” no EnableMouseMotion / SetPropagateMouseMotion (taint).
 function Fn.MakeClickThrough(frame)
     if not frame then
         return
@@ -703,7 +703,7 @@ function Fn.GetMeta(setName)
             note = "",
         }
     end
-    -- Legacy meta.ignored → ignoredSlots (canonical).
+    -- Legacy meta.ignored â†’ ignoredSlots (canonical).
     local meta = db.setMeta[setName]
     if type(meta.ignoredSlots) ~= "table" then
         meta.ignoredSlots = type(meta.ignored) == "table" and meta.ignored or {}
@@ -768,7 +768,7 @@ local function InitDB()
     end
     local db = root.chars[key]
     Fn.CopyTable(Const.DEFAULTS, db)
-    -- Migrate legacy quickBarLocked → barLocked (default unlocked).
+    -- Migrate legacy quickBarLocked â†’ barLocked (default unlocked).
     if db.barLocked == nil and db.quickBarLocked ~= nil then
         db.barLocked = db.quickBarLocked and true or false
     end
@@ -961,3 +961,11 @@ end)
 
 ns.InitDB = InitDB
 ns.DEFAULTS = Const.DEFAULTS
+
+_G.XiusGearSet = _G.XiusGearSet or {}
+_G.XiusGearSet.SetsContainingItem = function(itemID)
+    if ns.Engine and ns.Engine.SetsContainingItem then
+        return ns.Engine.SetsContainingItem(itemID)
+    end
+    return nil
+end

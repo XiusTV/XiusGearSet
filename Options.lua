@@ -142,12 +142,14 @@ local function BuildGeneral(api, db)
         return db.allowUnequip ~= false
     end, function(value)
         db.allowUnequip = value and true or false
+        Apply()
     end, "Shows an Unequip button at the end of each flyout when the slot is filled.")
 
     api:AddCheckbox("Show gear sets on item tooltips", function()
         return db.showItemTooltips ~= false
     end, function(value)
         db.showItemTooltips = value and true or false
+        Apply()
     end, "Shows a gold/grey \"Gear Sets: ...\" line directly under the item name.")
 
     api:AddSection("Quick Bar")

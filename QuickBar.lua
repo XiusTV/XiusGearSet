@@ -1804,6 +1804,7 @@ local function SyncBarEvents()
             ev:RegisterEvent("EQUIPMENT_SETS_CHANGED")
             ev:RegisterEvent("EQUIPMENT_SWAP_FINISHED")
             ev:RegisterEvent("BAG_UPDATE_COOLDOWN")
+            ev:RegisterEvent("PLAYER_REGEN_ENABLED")
             ev:RegisterEvent("SPELL_UPDATE_COOLDOWN")
             ev:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
             ev:RegisterEvent("PLAYER_TALENT_UPDATE")
@@ -1885,6 +1886,20 @@ function QuickBar.OnLogin()
     local ev = CreateFrame("Frame")
     QB.ev = ev
     ev:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_ENABLED" then
+            if QB._combatDirty then
+                QB._combatDirty = nil
+                QuickBar.Refresh()
+            end
+            return
+        end
+        if _G.InCombatLockdown then
+            local ok, locked = pcall(_G.InCombatLockdown)
+            if ok and locked then
+                QB._combatDirty = true
+                return
+            end
+        end
         local now = GetTime()
         if QB._refreshThrottle and (now - QB._refreshThrottle) < 0.05 then
             if not QB._refreshPending and C_Timer and C_Timer.After then

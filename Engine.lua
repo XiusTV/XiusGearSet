@@ -1139,60 +1139,173 @@ local function BagSlotCount()
     return last
 end
 
-function Engine.FindItem(itemID, preferBag, preferSlot)
+-- Exact physical item signature (GUID + enchantID + suffixID + bonusIDs)
+local function ParseLinkSignature(link)
+    if type(link) ~= "string" or Fn.IsSecret(link) then
+        return nil
+    end
+    local body = match(link, "item:([^|]+)")
+    if not body then
+        return nil
+    end
+    local parts = {}
+    local idx = 1
+    local start = 1
+    while true do
+        local pos = find(body, ":", start, true)
+        if not pos then
+            parts[idx] = string.sub(body, start)
+            break
+        end
+        parts[idx] = string.sub(body, start, pos - 1)
+        idx = idx + 1
+        start = pos + 1
+    end
+    local itemID = tonumber(parts[1]) or 0
+    local enchantID = tonumber(parts[2]) or 0
+    local suffixID = tonumber(parts[7]) or 0
+    local numBonuses = tonumber(parts[13]) or 0
+    local bonusSig = ""
+    if numBonuses > 0 then
+        local b = {}
+        for i = 1, numBonuses do
+            b[i] = parts[13 + i] or ""
+        end
+        bonusSig = table.concat(b, ",")
+    end
+    return {
+        itemID = itemID,
+        enchantID = enchantID,
+        suffixID = suffixID,
+        bonusSig = bonusSig,
+    }
+end
+
+local function BagItemGUID(bag, slot)
+    if not (ItemAPI and ItemAPI.GetItemGUID) then
+        return nil
+    end
+    local loc = { bagID = bag, slotIndex = slot }
+    local ok, guid = pcall(ItemAPI.GetItemGUID, loc)
+    if ok and type(guid) == "string" and not Fn.IsSecret(guid) then
+        return guid
+    end
+    return nil
+end
+
+local function EquipSlotGUID(slot)
+    if not (ItemAPI and ItemAPI.GetItemGUID and _G.ItemLocation and _G.ItemLocation.CreateFromEquipmentSlot) then
+        return nil
+    end
+    local okL, loc = pcall(_G.ItemLocation.CreateFromEquipmentSlot, _G.ItemLocation, slot)
+    if not okL or not loc or type(loc) == "string" then
+        return nil
+    end
+    local ok, guid = pcall(ItemAPI.GetItemGUID, loc)
+    if ok and type(guid) == "string" and not Fn.IsSecret(guid) then
+        return guid
+    end
+    return nil
+end
+
+local function ScoreLinkMatch(candLink, targetSig, candGUID, targetGUID)
+    if targetGUID and candGUID and candGUID == targetGUID then
+        return 1000
+    end
+    if not targetSig then
+        return 1
+    end
+    local cSig = ParseLinkSignature(candLink)
+    if not cSig or cSig.itemID ~= targetSig.itemID then
+        return 0
+    end
+    local score = 10
+    if cSig.suffixID == targetSig.suffixID then
+        score = score + 25
+    end
+    if cSig.bonusSig == targetSig.bonusSig then
+        score = score + 25
+    end
+    if cSig.enchantID == targetSig.enchantID then
+        score = score + 40
+    end
+    return score
+end
+
+function Engine.FindItem(itemID, preferBag, preferSlot, matchLink, matchGUID)
     itemID = tonumber(itemID)
     if not itemID or itemID <= 0 or Fn.IsSecret(itemID) then
         return nil
     end
-    if preferBag and preferSlot and Container then
-        local ok, id = pcall(Container.GetContainerItemID, preferBag, preferSlot)
-        if ok and not Fn.IsSecret(id) and id == itemID then
-            return preferBag, preferSlot
+    local targetSig = matchLink and ParseLinkSignature(matchLink) or nil
+    if not targetSig and not matchGUID then
+        if preferBag and preferSlot and Container then
+            local ok, id = pcall(Container.GetContainerItemID, preferBag, preferSlot)
+            if ok and not Fn.IsSecret(id) and id == itemID then
+                return preferBag, preferSlot
+            end
         end
-    end
-    local inv = Fn.Inventory and Fn.Inventory()
-    if inv and inv.Find then
-        local rows = inv:Find(itemID)
-        if type(rows) == "table" then
-            local bagHit, bagSlot
-            for i = 1, #rows do
-                local row = rows[i]
-                if type(row) == "table" and not Fn.IsSecret(row.itemID) then
-                    if row.where == "equip" and row.slot then
-                        return -1, row.slot
-                    end
-                    if row.where == "bag" and row.bag ~= nil and row.slot and not bagHit then
-                        bagHit, bagSlot = row.bag, row.slot
+        local inv = Fn.Inventory and Fn.Inventory()
+        if inv and inv.Find then
+            local rows = inv:Find(itemID)
+            if type(rows) == "table" then
+                local bagHit, bagSlot
+                for i = 1, #rows do
+                    local row = rows[i]
+                    if type(row) == "table" and not Fn.IsSecret(row.itemID) then
+                        if row.where == "equip" and row.slot then
+                            return -1, row.slot
+                        end
+                        if row.where == "bag" and row.bag ~= nil and row.slot and not bagHit then
+                            bagHit, bagSlot = row.bag, row.slot
+                        end
                     end
                 end
-            end
-            if bagHit ~= nil then
-                return bagHit, bagSlot
+                if bagHit ~= nil then
+                    return bagHit, bagSlot
+                end
             end
         end
     end
+
+    local bestBag, bestSlot, bestScore = nil, nil, -1
     if GetInventoryItemID then
         for slot = 0, 19 do
             local ok, worn = pcall(GetInventoryItemID, "player", slot)
             if ok and not Fn.IsSecret(worn) and worn == itemID then
-                return -1, slot
+                local wLink = GetInventoryItemLink and select(2, pcall(GetInventoryItemLink, "player", slot)) or nil
+                local wGuid = matchGUID and EquipSlotGUID(slot) or nil
+                local sc = ScoreLinkMatch(wLink, targetSig, wGuid, matchGUID)
+                if sc >= 1000 then
+                    return -1, slot
+                end
+                if sc > bestScore then
+                    bestBag, bestSlot, bestScore = -1, slot, sc
+                end
             end
         end
     end
-    if not Container then
-        return nil
-    end
-    for bag = 0, BagSlotCount() do
-        local okN, n = pcall(Container.GetContainerNumSlots, bag)
-        n = okN and not Fn.IsSecret(n) and tonumber(n) or 0
-        for slot = 1, n do
-            local ok, id = pcall(Container.GetContainerItemID, bag, slot)
-            if ok and not Fn.IsSecret(id) and id == itemID then
-                return bag, slot
+    if Container then
+        for bag = 0, BagSlotCount() do
+            local okN, n = pcall(Container.GetContainerNumSlots, bag)
+            n = okN and not Fn.IsSecret(n) and tonumber(n) or 0
+            for slot = 1, n do
+                local ok, id = pcall(Container.GetContainerItemID, bag, slot)
+                if ok and not Fn.IsSecret(id) and id == itemID then
+                    local bLink = Container.GetContainerItemLink and select(2, pcall(Container.GetContainerItemLink, bag, slot)) or nil
+                    local bGuid = matchGUID and BagItemGUID(bag, slot) or nil
+                    local sc = ScoreLinkMatch(bLink, targetSig, bGuid, matchGUID)
+                    if sc >= 1000 then
+                        return bag, slot
+                    end
+                    if sc > bestScore then
+                        bestBag, bestSlot, bestScore = bag, slot, sc
+                    end
+                end
             end
         end
     end
-    return nil
+    return bestBag, bestSlot
 end
 
 function Engine.FindEmptyBagSlot()
@@ -1668,6 +1781,142 @@ function Engine.UnequipAll()
     return true
 end
 
+-- Phased conflict-free multi-pass gear swapper driven by ITEM_UNLOCKED
+local phasedSwap = {
+    active = false,
+    setName = nil,
+    plan = nil,
+    phases = nil,
+    phaseIdx = 1,
+    retries = 0,
+    frame = nil,
+}
+
+local function AnySlotLocked()
+    if type(_G.IsInventoryItemLocked) == "function" then
+        for s = 1, 19 do
+            local ok, locked = pcall(_G.IsInventoryItemLocked, s)
+            if ok and locked and not Fn.IsSecret(locked) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function BuildPhasedBatches(plan)
+    local pBlanks, pWeapons, pRings, pTrinkets, pArmor = {}, {}, {}, {}, {}
+    for i = 1, #plan do
+        local entry = plan[i]
+        local slot = entry.slot
+        if entry.action == "empty" and entry.explicitEmpty == true then
+            pBlanks[#pBlanks + 1] = entry
+        elseif entry.action == "equip" then
+            if slot == 16 or slot == 17 or slot == 18 then
+                pWeapons[#pWeapons + 1] = entry
+            elseif slot == 11 or slot == 12 then
+                pRings[#pRings + 1] = entry
+            elseif slot == 13 or slot == 14 then
+                pTrinkets[#pTrinkets + 1] = entry
+            else
+                pArmor[#pArmor + 1] = entry
+            end
+        end
+    end
+    local batches = {}
+    if #pBlanks > 0 then batches[#batches + 1] = pBlanks end
+    if #pWeapons > 0 then batches[#batches + 1] = pWeapons end
+    if #pRings > 0 then batches[#batches + 1] = pRings end
+    if #pTrinkets > 0 then batches[#batches + 1] = pTrinkets end
+    if #pArmor > 0 then batches[#batches + 1] = pArmor end
+    return batches
+end
+
+local function FinishPhasedSwap()
+    local setName = phasedSwap.setName
+    local plan = phasedSwap.plan
+    phasedSwap.active = false
+    phasedSwap.setName = nil
+    phasedSwap.plan = nil
+    phasedSwap.phases = nil
+    phasedSwap.phaseIdx = 1
+    phasedSwap.retries = 0
+    if phasedSwap.frame then
+        phasedSwap.frame:UnregisterEvent("ITEM_UNLOCKED")
+    end
+    Engine.EndEquipPass()
+    if setName and plan then
+        Engine.ReportPlanProblems(setName, plan)
+        Engine.SetActiveSetName(setName)
+    end
+    if Fn.ApplyLive then
+        Fn.ApplyLive()
+    end
+end
+
+local function StepPhasedSwap()
+    if not phasedSwap.active then
+        return
+    end
+    if Fn.InCombat() or (Fn.InLockdown and Fn.InLockdown()) then
+        local resumeName = phasedSwap.setName
+        FinishPhasedSwap()
+        if resumeName then
+            Engine.EquipSet(resumeName)
+        end
+        return
+    end
+    if AnySlotLocked() then
+        phasedSwap.retries = phasedSwap.retries + 1
+        if phasedSwap.retries <= 5 then
+            return
+        end
+    end
+    local batches = phasedSwap.phases
+    while batches and phasedSwap.phaseIdx <= #batches do
+        local batch = batches[phasedSwap.phaseIdx]
+        phasedSwap.phaseIdx = phasedSwap.phaseIdx + 1
+        local didSwap = false
+        for i = 1, #batch do
+            local entry = batch[i]
+            if entry.action == "equip" then
+                if WornItemID(entry.slot) ~= entry.itemID then
+                    Engine.EquipItemByID(entry.itemID, entry.slot, nil, nil, { fromAddon = true })
+                    didSwap = true
+                end
+            elseif entry.action == "empty" and entry.explicitEmpty == true then
+                if WornItemID(entry.slot) ~= 0 then
+                    Engine.EquipItemByID(0, entry.slot, nil, nil, { fromAddon = true })
+                    didSwap = true
+                end
+            end
+        end
+        if didSwap and phasedSwap.phaseIdx <= #batches and AnySlotLocked() then
+            -- Wait for ITEM_UNLOCKED before running the next dependent phase (e.g. DW/rings/trinkets)
+            if not phasedSwap.frame then
+                local f = CreateFrame("Frame")
+                f:SetScript("OnEvent", function()
+                    if phasedSwap.active then
+                        StepPhasedSwap()
+                    end
+                end)
+                phasedSwap.frame = f
+            end
+            phasedSwap.frame:RegisterEvent("ITEM_UNLOCKED")
+            if C_Timer and C_Timer.After then
+                local snapSet = phasedSwap.setName
+                C_Timer.After(0.4, function()
+                    if phasedSwap.active and phasedSwap.setName == snapSet then
+                        StepPhasedSwap()
+                    end
+                end)
+            end
+            return
+        end
+    end
+    FinishPhasedSwap()
+end
+
 function Engine.EquipSet(name)
     if not name or name == "" then
         return false
@@ -1714,26 +1963,15 @@ function Engine.EquipSet(name)
 
     wipe(Engine.combatQueue)
     Engine.pendingSet = nil
-    -- Always execute strictly slot-by-slot from the verified equip plan so ignored slots
-    -- and missing/deleted items NEVER unequip currently worn gear (never fall back to
-    -- Blizzard's C_EquipmentSet.UseEquipmentSet, which strips slots on empty/missing IDs).
     local items, ignoredAll = Engine.GetSetItemIDs(name)
     local plan = Engine.BuildEquipPlan(name, items, ignoredAll)
-    for p = 1, #plan do
-        local entry = plan[p]
-        if entry.action == "equip" then
-            Engine.EquipItemByID(entry.itemID, entry.slot, nil, nil, { fromAddon = true })
-        elseif entry.action == "empty" and entry.explicitEmpty == true then
-            -- Intentionally saved empty (or explicit unequip-all set): unequip only if worn.
-            if WornItemID(entry.slot) ~= 0 then
-                Engine.EquipItemByID(0, entry.slot, nil, nil, { fromAddon = true })
-            end
-        end
-    end
-    Engine.EndEquipPass()
-    Engine.ReportPlanProblems(name, plan)
-    Engine.SetActiveSetName(name)
-    Fn.ApplyLive()
+    phasedSwap.active = true
+    phasedSwap.setName = name
+    phasedSwap.plan = plan
+    phasedSwap.phases = BuildPhasedBatches(plan)
+    phasedSwap.phaseIdx = 1
+    phasedSwap.retries = 0
+    StepPhasedSwap()
     return true
 end
 
@@ -2063,11 +2301,17 @@ end
 
 function Engine.OnLoaded()
     HookTooltips()
+    if Engine.HookHitScore then
+        Engine.HookHitScore()
+    end
     Engine.StartCombatWatcher()
 end
 
 function Engine.OnLogin()
     HookTooltips()
+    if Engine.HookHitScore then
+        Engine.HookHitScore()
+    end
     Engine.InvalidateItemSetIndex()
     if not Engine._eqSetsFrame then
         local f = CreateFrame("Frame")
