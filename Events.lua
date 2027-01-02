@@ -851,11 +851,11 @@ local function StartSwimTicker()
     if not AutomationOn() then
         return
     end
-    if Events.GetAuto("swimming") == "" then
+    if not CleanSetName(Events.GetAuto("swimming")) then
         return
     end
     EV.swimTicker = C_Timer.NewTicker(EV.SWIM_TICK, function()
-        if not AutomationOn() or Events.GetAuto("swimming") == "" then
+        if not AutomationOn() or not CleanSetName(Events.GetAuto("swimming")) then
             StopSwimTicker()
             return
         end
@@ -1089,7 +1089,7 @@ function Events.Refresh()
     BindCoreBuses()
     if eventsOn then
         RegisterAutoEvents()
-        if Events.GetAuto("swimming") ~= "" then
+        if CleanSetName(Events.GetAuto("swimming")) then
             StartSwimTicker()
         else
             StopSwimTicker()

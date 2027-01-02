@@ -150,7 +150,13 @@ local function BuildGeneral(api, db)
     end, function(value)
         db.showItemTooltips = value and true or false
         Apply()
-    end, "Shows a gold/grey \"Gear Sets: ...\" line directly under the item name.")
+    end, "Lists the gear sets containing this item.")
+    api:AddCheckbox("Show hit-aware upgrade score", function()
+        return db.showHitScore ~= false
+    end, function(value)
+        db.showHitScore = value and true or false
+        Apply()
+    end, "Compares hit-adjusted item scores against equipped gear.")
 
     api:AddSection("Quick Bar")
     api:AddCheckbox("Show floating quick bar", function()
@@ -208,12 +214,15 @@ local function BuildSets(api, db)
                     Fn.Print("Leave combat before creating a set.")
                     return
                 end
+                if InCombatLockdown and InCombatLockdown() then
+                    return
+                end
                 local charShown = CharacterFrame and CharacterFrame:IsShown()
                 if not charShown then
                     if ToggleCharacter then
                         pcall(ToggleCharacter, "PaperDollFrame")
                     elseif CharacterFrame then
-                        CharacterFrame:Show()
+                        pcall(CharacterFrame.Show, CharacterFrame)
                     end
                 end
                 local open = function()
@@ -605,23 +614,6 @@ function Options.Setup()
         onResetDefaults = function()
             Fn.ResetAll()
             Apply()
-        end,
-        onUnlock = function(unlocked)
-            if ns.QuickBar and ns.QuickBar.SetLocked then
-                ns.QuickBar.SetLocked(not unlocked, true)
-            else
-                local db = DB()
-                if db then
-                    db.barLocked = not unlocked
-                    db.quickBarLocked = nil
-                    Apply()
-                end
-            end
-        end,
-        onUnlockFrames = function()
-            if ns.QuickBar and ns.QuickBar.SetLocked then
-                ns.QuickBar.SetLocked(false, true)
-            end
         end,
         buildContent = function(host, api, spec, subTab)
             local db = DB()

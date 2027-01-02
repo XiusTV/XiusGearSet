@@ -2242,7 +2242,7 @@ local function AppendSetLine(tooltip, itemID)
         return
     end
     local db = State.db
-    if not db or db.showItemTooltips == false then
+    if not db or db.enabled == false or db.showItemTooltips == false then
         return
     end
     itemID = tonumber(itemID)
@@ -2261,20 +2261,22 @@ local function AppendSetLine(tooltip, itemID)
 end
 
 local function OnItemTooltip(tooltip, data)
-    if Engine._tooltipBusy or not tooltip or not data or Fn.IsSecret(data) or type(data) ~= "table" then
+    local db = State.db
+    if not db or db.enabled == false or db.showItemTooltips == false then return end
+    if Engine._tooltipBusy or not tooltip or Fn.IsSecret(data) or type(data) ~= "table" then
         return
     end
     local itemID = data.id
     if Fn.IsSecret(itemID) then
         return
     end
-    if not itemID and data.guid and ItemAPI and ItemAPI.GetItemIDByGUID then
+    if not itemID and not Fn.IsSecret(data.guid) and data.guid and ItemAPI and ItemAPI.GetItemIDByGUID then
         local okG, gid = pcall(ItemAPI.GetItemIDByGUID, data.guid)
         if okG and not Fn.IsSecret(gid) then
             itemID = gid
         end
     end
-    if not itemID and data.hyperlink then
+    if not itemID and not Fn.IsSecret(data.hyperlink) then
         local link = data.hyperlink
         if type(link) == "string" and not Fn.IsSecret(link) then
             itemID = tonumber(match(link, "item:(%d+)"))

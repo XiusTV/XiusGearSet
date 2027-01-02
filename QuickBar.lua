@@ -305,11 +305,13 @@ local function SavePosition()
     end
     local point, _, relPoint, x, y = bar:GetPoint(1)
     db.quickBarPoint = { point = point, relPoint = relPoint, x = x, y = y }
+    _G.XiusCore.Mover:SyncSavedPosition("GearSet", point, relPoint, x, y)
 end
 
 local function RestorePosition()
     local db = State.db
     local bar = QB.bar
+    if _G.XiusCore.Mover:Defer("GearSetRestore", RestorePosition) then return end
     bar:ClearAllPoints()
     if db and db.quickBarPoint and db.quickBarPoint.point then
         local p = db.quickBarPoint
@@ -328,6 +330,7 @@ local function BeginDrag(bar)
 end
 
 local function EndDrag(bar)
+    if _G.XiusCore.Mover:Defer("GearSetStop", function() EndDrag(bar) end) then return end
     if not QB.dragging then
         bar:StopMovingOrSizing()
         return
@@ -457,9 +460,10 @@ local function EnsureBar()
     -- XiusCore Unlock Frames still works alongside right-click lock.
     local Lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
     if Lib and Lib.RegisterMover then
-        pcall(Lib.RegisterMover, Lib, "GearSet", f, "Gear Set Quick Bar", function(unlocked)
-            QuickBar.SetLocked(not unlocked, true)
-        end)
+        Lib:RegisterMover("GearSet", f, "Gear Set Quick Bar", nil, function()
+            State.db.quickBarPoint = nil
+            RestorePosition()
+        end, SavePosition)
     end
 
     return f
@@ -1817,6 +1821,7 @@ local function SyncBarEvents()
 end
 
 function QuickBar.Refresh()
+    if _G.XiusCore.Mover:Defer("GearSetRefresh", QuickBar.Refresh) then return end
     local db = State.db
     -- Never create/show chrome while the bar is disabled (fresh installs stay clean).
     if not QuickBar.IsEnabled() then

@@ -236,11 +236,12 @@ end
 
 local function OnTooltip(tooltip, data)
     local db = ns.State and ns.State.db
-    if not db or db.showItemTooltips == false or not tooltip or type(data) ~= "table" then
+    if not db or db.enabled == false or db.showHitScore == false or not tooltip
+        or Fn.IsSecret(data) or type(data) ~= "table" then
         return
     end
     local link = data.hyperlink
-    if type(link) ~= "string" or (Fn.IsSecret and Fn.IsSecret(link)) then
+    if Fn.IsSecret(link) or type(link) ~= "string" then
         return
     end
     local pct, delta = Engine.CompareHitAware(link)

@@ -140,6 +140,7 @@ Const.DEFAULTS = {
     flyoutOrient = "HORIZONTAL",
     allowUnequip = true,
     showItemTooltips = true,
+    showHitScore = true,
     quickBarEnabled = false,
     barLocked = false,
     quickBarScale = 1,
@@ -356,7 +357,7 @@ function Fn.RegisterCoreCallback(eventKey, owner, fn)
     return core:RegisterCallback(event, owner, fn)
 end
 
-function Fn.CharKey()
+function Fn.LegacyCharKey()
     local name, realm
     if UnitFullName then
         local ok, n, r = pcall(UnitFullName, "player")
@@ -752,6 +753,11 @@ function Fn.ResetAll()
     Fn.Print("Settings reset.")
 end
 
+function Fn.CharKey()
+    local core = Fn.Core()
+    return core and core.GetCharacterKey and core:GetCharacterKey(true)
+end
+
 local function InitDB()
     if type(XiusGearSetDB) ~= "table" then
         XiusGearSetDB = {}
@@ -759,23 +765,25 @@ local function InitDB()
     local root = XiusGearSetDB
     root.chars = root.chars or {}
     local key = Fn.CharKey()
-    if not canaccessvalue(key) then
-        key = "Unknown-Realm"
-    end
+    local legacy = Fn.LegacyCharKey()
     State.charKey = key
-    if type(root.chars[key]) ~= "table" then
-        root.chars[key] = {}
+    local saved = key and root.chars[key]
+    local db = {}
+    if type(saved) == "table" then
+        db = saved
+    elseif type(root.chars[legacy]) == "table" then
+        Fn.CopyTable(root.chars[legacy], db)
     end
-    local db = root.chars[key]
-    Fn.CopyTable(Const.DEFAULTS, db)
-    -- Migrate legacy quickBarLocked â†’ barLocked (default unlocked).
+    if key then root.chars[key] = db end
+    -- Preserve legacy choices before defaults fill missing keys.
     if db.barLocked == nil and db.quickBarLocked ~= nil then
         db.barLocked = db.quickBarLocked and true or false
     end
     db.quickBarLocked = nil
-    if db.barLocked == nil then
-        db.barLocked = false
+    if db.showHitScore == nil then
+        db.showHitScore = db.showItemTooltips ~= false
     end
+    Fn.CopyTable(Const.DEFAULTS, db)
     db.dbVersion = Const.DB_VERSION
     db.eventRules = db.eventRules or {}
     db.setMeta = db.setMeta or {}
@@ -940,6 +948,7 @@ boot:SetScript("OnEvent", function(self, event, arg1)
         end
         self:UnregisterEvent("ADDON_LOADED")
     elseif event == "PLAYER_LOGIN" then
+        if not State.charKey and Fn.CharKey() then InitDB() end
         if ns.Engine and ns.Engine.OnLogin then
             ns.Engine.OnLogin()
         end

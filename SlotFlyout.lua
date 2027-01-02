@@ -545,8 +545,10 @@ local function BuildFlyoutButtons(invSlot, opts)
         f.header:SetText("")
     end
 
-    -- QuickBar always stacks vertically above the hovered button.
-    local side = fromQuickBar and "weapon" or FlyoutSide(invSlot)
+    local vertical = db and db.flyoutOrient == "VERTICAL"
+    local anchorSide = FlyoutSide(invSlot)
+    local side = vertical and "weapon" or (anchorSide == "right" and "right" or "left")
+    f.stackDir = vertical and not fromQuickBar and anchorSide ~= "weapon" and "down" or "up"
     local count = #list
     local pad = FLYOUT_PAD
 
@@ -610,6 +612,12 @@ local function AnchorFlyout(f, anchor, invSlot)
     end
     if side == "weapon" then
         f:SetPoint("BOTTOM", anchor, "TOP", 0, 4)
+    elseif f.side == "weapon" then
+        if side == "right" then
+            f:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -4, 0)
+        else
+            f:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 4, 0)
+        end
     elseif side == "right" then
         f:SetPoint("RIGHT", anchor, "LEFT", -4, 0)
     else
@@ -676,6 +684,7 @@ local function AnchorQuickBarFlyout(f, anchor)
 end
 
 local function ShowFlyoutForSlot(invSlot, anchor, opts)
+    if Fn.InCombat() then return end
     local db = State.db
     opts = type(opts) == "table" and opts or nil
     local fromQuickBar = opts and opts.quickBar and true or false
@@ -2932,13 +2941,7 @@ SlotFlyout.HookAllSlots = HookAllSlots
 SF._hookedFrames = SF._hookedFrames or {}
 
 local function HookCharacterSheetVisibility()
-    local function RefreshSoon()
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0, SlotFlyout.RefreshStrip)
-        else
-            SlotFlyout.RefreshStrip()
-        end
-    end
+    local RefreshSoon = SF.RequestStripRefresh
 
     local function OnCharacterShow()
         local hook = SlotFlyout.HookAllSlots or Fn.HookAllSlots
@@ -3055,6 +3058,14 @@ end
 
 function SlotFlyout.Refresh()
     SlotFlyout.RefreshStrip()
+    local f = SF.flyout
+    if not f or not f:IsShown() or not f.slot or Fn.InCombat() then return end
+    local db = State.db
+    if not db or db.enabled == false or (not f.fromQuickBar and db.flyoutEnabled == false) then
+        HideFlyout()
+    else
+        ShowFlyoutForSlot(f.slot, f.anchor, f.fromQuickBar and SF._qbOpts or nil)
+    end
 end
 
 UI.RefreshStrip = SlotFlyout.RefreshStrip
